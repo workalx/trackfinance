@@ -1,0 +1,208 @@
+// Bank connections (Plaid): the Banks card in Settings and the Plaid Link flow.
+// Everything that touches the bank runs in Cloud Functions; this module only calls them and shows their results.
+import { db, functions } from './firebase-config.js';
+import { collection, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
+
+const PLAID_LINK_URL = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+
+const ICON_BANK = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5M5 10v8M9.7 10v8M14.3 10v8M19 10v8M3.5 20.5h17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_SYNC = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_UNLINK = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+export { ICON_BANK };
+
+let deps = null;
+let connections = [];
+let connectionsUnsub = null;
+let plaidLoading = null;
+let busy = false;
+
+const t = (key) => deps.t(key);
+const call = (name, data = {}) => httpsCallable(functions, name)(data).then((res) => res.data);
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+function loadPlaidLink() {
+  if (window.Plaid) return Promise.resolve();
+  if (!plaidLoading) {
+    plaidLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = PLAID_LINK_URL;
+      script.onload = resolve;
+      script.onerror = () => {
+        plaidLoading = null;
+        reject(new Error('Plaid Link failed to load'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return plaidLoading;
+}
+
+// Resolves with { publicToken, metadata } when the user finishes, or null when they close Link.
+function openLink(linkToken) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      handler.destroy();
+      resolve(value);
+    };
+    const handler = window.Plaid.create({
+      token: linkToken,
+      onSuccess: (publicToken, metadata) => finish({ publicToken, metadata }),
+      onExit: () => finish(null),
+    });
+    handler.open();
+  });
+}
+
+// The user's own calendar day: purchases from this day on are imported.
+function localDate() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function withBusy(fn) {
+  if (busy) return;
+  busy = true;
+  renderBanks();
+  try {
+    await fn();
+  } catch (err) {
+    console.error('[bank] action failed:', err);
+    deps.showToast(t('bankActionFailed'), 'warn');
+  } finally {
+    busy = false;
+    renderBanks();
+  }
+}
+
+async function offerRecurringOff() {
+  if (!(deps.getProfile().recurring || []).length) return;
+  const ok = await deps.askConfirm({
+    title: t('bankRecurringWarnTitle'),
+    message: t('bankRecurringWarnMessage'),
+    confirmLabel: t('bankRecurringTurnOff'),
+  });
+  if (ok) deps.onRecurringOff();
+}
+
+function connectBank() {
+  return withBusy(async () => {
+    const [{ linkToken }] = await Promise.all([call('createLinkToken'), loadPlaidLink()]);
+    const result = await openLink(linkToken);
+    if (!result) return;
+    deps.showToast(t('bankConnecting'));
+    const { institutionName } = await call('exchangePublicToken', {
+      publicToken: result.publicToken,
+      connectedOn: localDate(),
+      institutionName: result.metadata?.institution?.name,
+    });
+    deps.showToast(deps.tf('bankConnected', { name: institutionName }));
+    await offerRecurringOff();
+  });
+}
+
+// Update mode: the user signs in to the same bank again after its login expired.
+function reconnectBank(itemId) {
+  return withBusy(async () => {
+    const [{ linkToken }] = await Promise.all([call('createLinkToken', { itemId }), loadPlaidLink()]);
+    if (!(await openLink(linkToken))) return;
+    await call('syncBank', { itemId });
+  });
+}
+
+function syncNow(itemId) {
+  return withBusy(async () => {
+    deps.showToast(t('bankSyncStarted'));
+    await call('syncBank', { itemId });
+  });
+}
+
+async function disconnect(conn) {
+  const ok = await deps.askConfirm({
+    title: deps.tf('bankDisconnectTitle', { name: conn.institutionName }),
+    message: t('bankDisconnectMessage'),
+    confirmLabel: t('bankDisconnect'),
+    danger: true,
+  });
+  if (!ok) return;
+  await withBusy(() => call('disconnectBank', { itemId: conn.id }));
+}
+
+export const hasBankConnections = () => connections.length > 0;
+
+export function disconnectAllBanks() {
+  return call('disconnectAllBanks');
+}
+
+export function startBankSubscriptions(uid) {
+  stopBankSubscriptions();
+  connectionsUnsub = onSnapshot(collection(db, 'users', uid, 'bankConnections'), (snapshot) => {
+    connections = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderBanks();
+  }, (err) => console.error('[bank] subscription failed:', err));
+}
+
+export function stopBankSubscriptions() {
+  if (connectionsUnsub) { connectionsUnsub(); connectionsUnsub = null; }
+  connections = [];
+  renderBanks();
+}
+
+function lastSyncText(conn) {
+  if (!conn.lastSyncAt || typeof conn.lastSyncAt.toDate !== 'function') return t('bankNeverSynced');
+  const time = conn.lastSyncAt.toDate().toLocaleString(deps.locale(), { dateStyle: 'medium', timeStyle: 'short' });
+  return deps.tf('bankLastSync', { time });
+}
+
+export function renderBanks() {
+  const list = document.getElementById('settings-banks-list');
+  if (!list || !deps) return;
+  const sorted = [...connections].sort((a, b) => (a.institutionName || '').localeCompare(b.institutionName || ''));
+  document.getElementById('settings-banks-empty').hidden = sorted.length > 0;
+  document.getElementById('settings-banks-recurring').hidden = !(sorted.length && (deps.getProfile().recurring || []).length);
+  document.getElementById('settings-connect-bank').disabled = busy;
+  list.hidden = sorted.length === 0;
+  list.innerHTML = '';
+  sorted.forEach((conn) => {
+    const loginRequired = conn.status === 'login_required';
+    const row = document.createElement('div');
+    row.className = 'settings-folder-row';
+    row.innerHTML = `
+      <span class="settings-recurring-icon" aria-hidden="true">${ICON_BANK}</span>
+      <div class="settings-folder-text">
+        <span class="settings-folder-name">${escapeHtml(conn.institutionName || 'Bank')}</span>
+        <span class="settings-folder-meta">${escapeHtml(lastSyncText(conn))}</span>
+      </div>
+      <span class="settings-folder-badge${loginRequired ? ' bank-status-alert' : ''}">${escapeHtml(t(loginRequired ? 'bankStatusLoginRequired' : 'bankStatusOk'))}</span>
+      ${loginRequired
+    ? `<button type="button" class="settings-action bank-reconnect" data-bank-action="reconnect">${escapeHtml(t('bankReconnect'))}</button>`
+    : `<button type="button" class="icon-btn" data-bank-action="sync" aria-label="${escapeHtml(t('bankSyncNow'))}" title="${escapeHtml(t('bankSyncNow'))}">${ICON_SYNC}</button>`}
+      <button type="button" class="icon-btn" data-bank-action="disconnect" aria-label="${escapeHtml(t('bankDisconnect'))}" title="${escapeHtml(t('bankDisconnect'))}">${ICON_UNLINK}</button>
+    `;
+    row.querySelectorAll('[data-bank-action]').forEach((btn) => {
+      btn.disabled = busy;
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.bankAction;
+        if (action === 'sync') syncNow(conn.id);
+        else if (action === 'reconnect') reconnectBank(conn.id);
+        else disconnect(conn);
+      });
+    });
+    list.appendChild(row);
+  });
+}
+
+// deps: { t, tf, showToast, askConfirm, getProfile, locale, onRecurringOff } from app.js.
+export function setupBanks(appDeps) {
+  deps = appDeps;
+  document.getElementById('settings-connect-bank').addEventListener('click', connectBank);
+  document.getElementById('settings-banks-recurring-off').addEventListener('click', () => deps.onRecurringOff());
+  renderBanks();
+}

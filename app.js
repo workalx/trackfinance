@@ -9,6 +9,9 @@ import {
 import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
+import {
+  setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, hasBankConnections,
+} from './bank.js';
 
 let currentUser = null;
 
@@ -79,11 +82,14 @@ function startDataSubscriptions() {
     // Only profiles created after onboarding shipped carry `false`; older accounts skip the tour.
     if (data.onboardingDone === false) startOnboarding();
   }, (err) => console.error('[profile] subscription failed:', err));
+
+  startBankSubscriptions(currentUser.uid);
 }
 
 function stopDataSubscriptions() {
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
+  stopBankSubscriptions();
   finishOnboarding();
   entries = [];
   entriesLoaded = false;
@@ -290,6 +296,7 @@ function applyTranslations() {
   updateSidebarSelection();
   renderSettingsFolders();
   renderSettingsRecurring();
+  renderBanks();
   refreshCurrencyPrefixes();
   renderLandingDemo();
   // The privacy and terms pages open in the interface language
@@ -1088,6 +1095,14 @@ async function deleteRecurring(item) {
   profileData = { ...profileData, recurring };
   saveProfileFields({ recurring });
   renderSettingsRecurring();
+}
+
+// Once a bank brings these payments in, keeping them would count them twice. Expenses already added stay.
+function turnOffRecurringPayments() {
+  profileData = { ...profileData, recurring: [] };
+  saveProfileFields({ recurring: [] });
+  renderSettingsRecurring();
+  renderBanks();
 }
 
 function renderSettingsRecurring() {
@@ -2405,4 +2420,13 @@ document.addEventListener('DOMContentLoaded', () => {
   runSetup('setupPrint', setupPrint);
   runSetup('setupFilters', setupFilters);
   runSetup('renderInstallCard', renderInstallCard);
+  runSetup('setupBanks', () => setupBanks({
+    t,
+    tf,
+    showToast,
+    askConfirm,
+    getProfile: () => profileData,
+    locale: () => NUMBER_LOCALES[profileData.language] || 'en-US',
+    onRecurringOff: turnOffRecurringPayments,
+  }));
 });

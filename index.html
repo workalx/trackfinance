@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
   <!-- Fonts for the selectable styles; browsers only download the faces a page actually uses -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Geologica:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Unbounded:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=34">
+  <link rel="stylesheet" href="styles.css?v=35">
   <link rel="stylesheet" href="themes.css?v=6">
 </head>
 <body>
@@ -268,6 +268,18 @@
           <h2 id="settings-budgets-title" class="panel-title" data-i18n="settingsBudgetsTitle">Бюджети</h2>
           <p class="settings-hint" data-i18n="settingsBudgetsHint">Місячний ліміт для папки. Застосунок попередить, коли витрачено 80%, і коли ліміт перевищено.</p>
           <div id="settings-budgets-list" class="settings-folders-list settings-budgets-list"></div>
+        </section>
+
+        <section class="panel settings-card settings-wide" aria-labelledby="settings-banks-title">
+          <h2 id="settings-banks-title" class="panel-title" data-i18n="banksTitle">Банки</h2>
+          <p class="settings-hint" data-i18n="banksHint">Підключіть банк — покупки з картки з'являтимуться тут самі й одразу потраплятимуть у потрібну папку.</p>
+          <div id="settings-banks-list" class="settings-folders-list" hidden></div>
+          <p id="settings-banks-empty" class="settings-empty" data-i18n="bankEmpty">Банків ще не підключено.</p>
+          <div id="settings-banks-recurring" class="bank-recurring-note" hidden>
+            <p data-i18n="bankRecurringHint">Регулярні платежі тепер теж приходять з банку, тож можуть порахуватися двічі.</p>
+            <button type="button" id="settings-banks-recurring-off" class="settings-action" data-i18n="bankRecurringTurnOff">Вимкнути регулярні платежі</button>
+          </div>
+          <button type="button" id="settings-connect-bank" class="settings-action" data-i18n="bankConnect">+ Підключити банк</button>
         </section>
 
         <section class="panel settings-card settings-wide" aria-labelledby="settings-recurring-title">
@@ -575,7 +587,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=33"></script>
+  <script type="module" src="app.js?v=34"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));

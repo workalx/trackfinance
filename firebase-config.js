@@ -1,6 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFunctions } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyDp8sqMaW7NwpMvIdEs1YcImIpBt6bRmmg",
@@ -14,3 +15,5 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = initializeFirestore(app, { localCache: persistentLocalCache() });
+// Must match the region the Cloud Functions are deployed to (functions/index.js).
+export const functions = getFunctions(app, 'northamerica-northeast1');
