@@ -8,6 +8,9 @@ import { plaid, plaidErrorCode, SECRETS, TOKEN_KEY, PLAID_ENV, PLAID_WEBHOOK_URL
 import { encryptToken, decryptToken } from './src/crypto.js';
 import { runSync, setItemStatus } from './src/sync.js';
 import { verifyPlaidWebhook } from './src/webhook.js';
+import { claimLease, FREE_LEASE } from './src/lease.js';
+import { findSameBank } from './src/items.js';
+import { randomUUID } from 'node:crypto';
 
 initializeApp();
 setGlobalOptions({ region: 'northamerica-northeast1', maxInstances: 5 });
@@ -40,14 +43,45 @@ async function guarded(name, fn) {
 
 const accessToken = (snap) => decryptToken(snap.get('token'), TOKEN_KEY.value());
 
-async function removeItem(snap) {
+async function revokeAccess(token) {
   try {
-    await plaid().itemRemove({ access_token: accessToken(snap) });
+    await plaid().itemRemove({ access_token: token });
   } catch (err) {
     if (!['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN'].includes(plaidErrorCode(err))) throw err;
   }
-  await db().doc(`users/${snap.get('uid')}/bankConnections/${snap.id}`).delete();
-  await snap.ref.delete();
+}
+
+const REMOVE_WAIT_MS = 1000;
+const REMOVE_ATTEMPTS = 45;
+
+// Takes the connection's lease first, waiting out a sync that is running, so no sync can write entries after
+// the connection is gone (account deletion wipes entries right after this).
+async function removeItem(snap) {
+  const leaseId = randomUUID();
+  for (let attempt = 0; ; attempt += 1) {
+    const claimed = await db().runTransaction(async (tx) => {
+      const fresh = await tx.get(snap.ref);
+      if (!fresh.exists) return 'gone';
+      const claim = claimLease(fresh.data(), Date.now(), leaseId);
+      if (claim) tx.update(snap.ref, claim);
+      return claim ? 'ok' : 'busy';
+    });
+    if (claimed === 'gone') return;
+    if (claimed === 'ok') break;
+    if (attempt >= REMOVE_ATTEMPTS) throw new Error('bank connection is busy syncing');
+    await new Promise((resolve) => { setTimeout(resolve, REMOVE_WAIT_MS); });
+  }
+  try {
+    await revokeAccess(accessToken(snap));
+  } catch (err) {
+    // Hand the lease back so syncing and a retried disconnect aren't blocked until it expires.
+    await snap.ref.update(FREE_LEASE).catch(() => {});
+    throw err;
+  }
+  const batch = db().batch();
+  batch.delete(db().doc(`users/${snap.get('uid')}/bankConnections/${snap.id}`));
+  batch.delete(snap.ref);
+  await batch.commit();
 }
 
 export const createLinkToken = onCall({ secrets: SECRETS }, (req) => guarded('createLinkToken', async () => {
@@ -69,32 +103,44 @@ export const createLinkToken = onCall({ secrets: SECRETS }, (req) => guarded('cr
 
 export const exchangePublicToken = onCall({ secrets: SECRETS }, (req) => guarded('exchangePublicToken', async () => {
   const uid = requireUser(req);
-  const { publicToken, connectedOn, institutionName } = req.data || {};
+  const { publicToken, connectedOn, institutionName, institutionId } = req.data || {};
   if (typeof publicToken !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(connectedOn || '')) {
     throw new HttpsError('invalid-argument', 'publicToken and connectedOn (YYYY-MM-DD) are required.');
   }
   const name = (typeof institutionName === 'string' && institutionName.trim().slice(0, INSTITUTION_NAME_MAX)) || 'Bank';
+  const instId = typeof institutionId === 'string' && institutionId ? institutionId : null;
   const { data } = await plaid().itemPublicTokenExchange({ public_token: publicToken });
+
+  // The same bank connected twice would import every purchase twice: keep the existing connection instead.
+  const mine = await db().collection('plaidItems').where('uid', '==', uid).get();
+  const existingId = findSameBank(mine.docs.map((d) => ({ id: d.id, institutionId: d.get('institutionId') })), instId);
+  if (existingId) {
+    await revokeAccess(data.access_token);
+    return { itemId: existingId, institutionName: name, duplicate: true };
+  }
+
   const now = FieldValue.serverTimestamp();
-  await db().collection('plaidItems').doc(data.item_id).set({
+  const batch = db().batch();
+  batch.set(db().collection('plaidItems').doc(data.item_id), {
     uid,
     token: encryptToken(data.access_token, TOKEN_KEY.value()),
     cursor: null,
+    institutionId: instId,
     institutionName: name,
     connectedOn,
     connectedAt: now,
     status: 'ok',
     lastSyncAt: null,
     recentTransfers: [],
-    syncLockUntil: null,
+    ...FREE_LEASE,
     syncAgain: false,
   });
-  await db().doc(`users/${uid}/bankConnections/${data.item_id}`).set({
+  batch.set(db().doc(`users/${uid}/bankConnections/${data.item_id}`), {
     institutionName: name, status: 'ok', connectedAt: now, lastSyncAt: null,
   });
-  // Plaid may still be preparing the history; the SYNC_UPDATES_AVAILABLE webhook brings it in when ready.
-  await runSync(data.item_id).catch((err) => logger.warn('[exchangePublicToken] first sync failed', { message: err.message }));
-  return { itemId: data.item_id, institutionName: name };
+  await batch.commit();
+  // No sync here: Plaid sends SYNC_UPDATES_AVAILABLE once the history is ready, and the user isn't kept waiting.
+  return { itemId: data.item_id, institutionName: name, duplicate: false };
 }));
 
 export const syncBank = onCall({ secrets: SECRETS, timeoutSeconds: 120 }, (req) => guarded('syncBank', async () => {

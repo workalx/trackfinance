@@ -1,16 +1,16 @@
-import { auth } from './firebase-config.js';
+import { auth } from './firebase-config.js?v=2';
 import {
   onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider, reauthenticateWithPopup, deleteUser,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { db } from './firebase-config.js';
+import { db } from './firebase-config.js?v=2';
 import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=2';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
 import {
-  setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, hasBankConnections, ICON_BANK,
+  setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, ICON_BANK,
 } from './bank.js';
 import { learnFolderRule, rekeyFolderRules } from './merchant.js';
 
@@ -1373,14 +1373,13 @@ async function deleteAccount() {
 
   showToast(t('deleteAccountWorking'));
   // Cut the bank links first: if that fails nothing has been deleted yet, so the account stays whole.
-  if (hasBankConnections()) {
-    try {
-      await disconnectAllBanks();
-    } catch (err) {
-      console.error('[account] bank disconnect failed:', err);
-      showToast(t('deleteAccountFailed'), 'over');
-      return;
-    }
+  // Always asked, not only when the list shows a bank: the server knows every connection, even a half-saved one.
+  try {
+    await disconnectAllBanks();
+  } catch (err) {
+    console.error('[account] bank disconnect failed:', err);
+    showToast(t('deleteAccountFailed'), 'over');
+    return;
   }
   // Stop listening first, so nothing (recurring payments included) writes again while the data is removed.
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
@@ -1946,7 +1945,8 @@ async function editEntry(id) {
 
   // Moving a bank purchase teaches the folder for that shop's future purchases.
   if (entry.source === 'bank' && folder !== entry.folder) {
-    const bankFolderRules = learnFolderRule(profileData.bankFolderRules || {}, entry.store, folder);
+    // Learned under the bank's merchant key (what the server matches on), not the store name the user may have edited.
+    const bankFolderRules = learnFolderRule(profileData.bankFolderRules || {}, entry.bankMerchantKey || entry.store, folder);
     profileData = { ...profileData, bankFolderRules };
     saveProfileFields({ bankFolderRules });
   }

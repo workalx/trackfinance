@@ -20,7 +20,12 @@ export function planSync({ added = [], modified = [], removed = [] }, ctx) {
   const candidates = unique.filter((tx) => !skipReason(tx, { connectedOn }));
 
   // Own-account transfers: remember recent ones so a pair split across two syncs is still found.
-  const recent = (ctx.recentTransfers || []).map((r) => ({ ...r }));
+  // Transactions Plaid has removed (including pending ones that just posted) can't be half of a pair any more.
+  const gone = new Set([
+    ...removed.map((r) => r.transaction_id),
+    ...unique.map((tx) => tx.pending_transaction_id).filter(Boolean),
+  ]);
+  const recent = (ctx.recentTransfers || []).filter((r) => !gone.has(r.id)).map((r) => ({ ...r }));
   const known = new Set(recent.map((r) => r.id));
   const newOuts = candidates.filter(isAccountTransferOut).filter((tx) => !known.has(tx.transaction_id));
   newOuts.forEach((tx) => recent.push(transferRecord(tx, 'out')));

@@ -1,14 +1,15 @@
 // Pulls new transactions for one bank connection and writes them into the user's entries.
 // A Firestore lease keeps a webhook and the scheduled sync from running the same connection at once;
 // whoever finds the lease taken asks the running sync to go round once more instead.
-import { getFirestore, FieldValue, FieldPath, Timestamp } from 'firebase-admin/firestore';
+import { randomUUID } from 'node:crypto';
+import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { plaid, plaidErrorCode, TOKEN_KEY } from './plaid.js';
 import { decryptToken } from './crypto.js';
 import { planSync } from './plan.js';
 import { FOLDERS } from './rules.js';
+import { claimLease, holdsLease, FREE_LEASE } from './lease.js';
 
-const LEASE_MS = 2 * 60 * 1000;
 const MAX_ROUNDS = 3;
 const PAGE_RESTARTS = 3;
 const FIXED_FOLDERS = [FOLDERS.products, FOLDERS.mandatory, FOLDERS.other];
@@ -16,30 +17,38 @@ const FIXED_FOLDERS = [FOLDERS.products, FOLDERS.mandatory, FOLDERS.other];
 const DEFAULT_STORES_BY_FOLDER = { [FOLDERS.products]: ['Walmart', 'Dollarama', 'Freshco', 'Costco'] };
 const NOT_FOUND = 5;
 
-const leaseUntil = () => Timestamp.fromMillis(Date.now() + LEASE_MS);
+// Thrown when this sync's lease was lost (the connection was removed or someone took over): nothing more is written.
+class LeaseLost extends Error {}
 
-async function takeLease(db, ref) {
+async function takeLease(db, ref, leaseId) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return false;
-    const until = snap.get('syncLockUntil');
-    if (until && until.toMillis() > Date.now()) {
-      tx.update(ref, { syncAgain: true });
-      return false;
-    }
-    tx.update(ref, { syncLockUntil: leaseUntil(), syncAgain: false });
-    return true;
+    const claim = claimLease(snap.data(), Date.now(), leaseId);
+    tx.update(ref, claim ? { ...claim, syncAgain: false } : { syncAgain: true });
+    return Boolean(claim);
   });
 }
 
-// Releases the lease, or renews it and returns true when someone asked for another round meanwhile.
-async function finishRound(db, ref) {
+async function assertLease(ref, leaseId) {
+  if (!holdsLease((await ref.get()).data(), leaseId, Date.now())) throw new LeaseLost();
+}
+
+// Releases the lease, or keeps it and returns true when someone asked for another round meanwhile.
+async function finishRound(db, ref, leaseId) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists) return false;
+    if (!holdsLease(snap.data(), leaseId, Date.now())) return false;
     const again = snap.get('syncAgain') === true;
-    tx.update(ref, again ? { syncAgain: false, syncLockUntil: leaseUntil() } : { syncLockUntil: null });
+    tx.update(ref, again ? { syncAgain: false } : FREE_LEASE);
     return again;
+  });
+}
+
+async function releaseLease(db, ref, leaseId) {
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (holdsLease(snap.data(), leaseId, Date.now())) tx.update(ref, FREE_LEASE);
   });
 }
 
@@ -73,8 +82,9 @@ async function fetchChanges(accessToken, startCursor) {
   }
 }
 
-async function syncOnce(db, ref) {
+async function syncOnce(db, ref, leaseId) {
   const item = (await ref.get()).data();
+  if (!holdsLease(item, leaseId, Date.now())) throw new LeaseLost();
   const { changes, cursor } = await fetchChanges(decryptToken(item.token, TOKEN_KEY.value()), item.cursor);
 
   const userRef = db.collection('users').doc(item.uid);
@@ -98,6 +108,8 @@ async function syncOnce(db, ref) {
     recentTransfers: item.recentTransfers || [],
   });
 
+  // Re-checked right before writing: a connection removed while Plaid was answering must not get entries back.
+  await assertLease(ref, leaseId);
   // A user may delete an entry between our read and our write: a missing entry is fine, any other failure is not,
   // and then the cursor stays where it was so the next sync retries the whole batch (ids are deterministic).
   const bulk = db.bulkWriter();
@@ -119,8 +131,13 @@ async function syncOnce(db, ref) {
     await userRef.update(...args).catch((err) => logger.warn('[sync] store list update failed', { err: err.message }));
   }
 
+  // The cursor only moves forward under our own lease, so an overtaken sync can't rewind it.
   const lastSyncAt = FieldValue.serverTimestamp();
-  await ref.update({ cursor, recentTransfers: plan.recentTransfers, lastSyncAt, status: 'ok' });
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!holdsLease(snap.data(), leaseId, Date.now())) throw new LeaseLost();
+    tx.update(ref, { cursor, recentTransfers: plan.recentTransfers, lastSyncAt, status: 'ok' });
+  });
   await userRef.collection('bankConnections').doc(ref.id).set({ lastSyncAt, status: 'ok' }, { merge: true });
   logger.info('[sync] done', { itemId: ref.id, written: plan.writes.length, deleted: plan.deletes.length });
 }
@@ -128,15 +145,20 @@ async function syncOnce(db, ref) {
 export async function runSync(itemId) {
   const db = getFirestore();
   const ref = db.collection('plaidItems').doc(itemId);
-  if (!(await takeLease(db, ref))) return;
+  const leaseId = randomUUID();
+  if (!(await takeLease(db, ref, leaseId))) return;
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      await syncOnce(db, ref);
-      if (!(await finishRound(db, ref))) return;
+      await syncOnce(db, ref, leaseId);
+      if (!(await finishRound(db, ref, leaseId))) return;
     }
-    await ref.update({ syncLockUntil: null });
+    await releaseLease(db, ref, leaseId);
   } catch (err) {
-    await ref.update({ syncLockUntil: null }).catch(() => {});
+    await releaseLease(db, ref, leaseId).catch(() => {});
+    if (err instanceof LeaseLost) {
+      logger.info('[sync] lease lost, stopping', { itemId });
+      return;
+    }
     if (plaidErrorCode(err) === 'ITEM_LOGIN_REQUIRED') {
       await setItemStatus(itemId, 'login_required');
       return;

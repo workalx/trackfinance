@@ -86,6 +86,21 @@ test('an earlier imported transfer out is deleted once its matching transfer in 
   assert.equal(plan.recentTransfers.find((r) => r.id === 'o1').paired, true);
 });
 
+test('a transfer out that posted is paired by its posted id, not its removed pending id', () => {
+  const recentTransfers = [{ id: 'P', kind: 'out', amount: 500, date: '2026-10-28', account_id: 'chq', imported: true, paired: false }];
+  const existing = new Map([['plaid_P', { folder: 'Інше', store: 'Transfer', amount: 500 }]]);
+  const plan = planSync(changes({
+    added: [
+      tx('Q', { amount: 500, pending_transaction_id: 'P', personal_finance_category: etransferOut }),
+      tx('I', { amount: -500, account_id: 'sav', personal_finance_category: transferIn }),
+    ],
+    removed: [{ transaction_id: 'P' }],
+  }), ctx({ recentTransfers, existing }));
+  assert.deepEqual(plan.writes, []);
+  assert.deepEqual(plan.deletes, ['plaid_P']);
+  assert.equal(plan.recentTransfers.some((r) => r.id === 'P'), false);
+});
+
 test('recent transfers older than 7 days are forgotten', () => {
   const recentTransfers = [{ id: 'old', kind: 'in', amount: 5, date: '2026-10-01', account_id: 'sav', imported: false, paired: false }];
   const plan = planSync(changes({ added: [tx('o2', { amount: 9, personal_finance_category: etransferOut })] }), ctx({ recentTransfers }));

@@ -1,6 +1,6 @@
 // Bank connections (Plaid): the Banks card in Settings and the Plaid Link flow.
 // Everything that touches the bank runs in Cloud Functions; this module only calls them and shows their results.
-import { db, functions } from './firebase-config.js';
+import { db, functions } from './firebase-config.js?v=2';
 import { collection, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
 
@@ -98,11 +98,16 @@ function connectBank() {
     const result = await openLink(linkToken);
     if (!result) return;
     deps.showToast(t('bankConnecting'));
-    const { institutionName } = await call('exchangePublicToken', {
+    const { institutionName, duplicate } = await call('exchangePublicToken', {
       publicToken: result.publicToken,
       connectedOn: localDate(),
       institutionName: result.metadata?.institution?.name,
+      institutionId: result.metadata?.institution?.institution_id,
     });
+    if (duplicate) {
+      deps.showToast(deps.tf('bankAlreadyConnected', { name: institutionName }), 'warn');
+      return;
+    }
     deps.showToast(deps.tf('bankConnected', { name: institutionName }));
     await offerRecurringOff();
   });
@@ -134,8 +139,6 @@ async function disconnect(conn) {
   if (!ok) return;
   await withBusy(() => call('disconnectBank', { itemId: conn.id }));
 }
-
-export const hasBankConnections = () => connections.length > 0;
 
 export function disconnectAllBanks() {
   return call('disconnectAllBanks');

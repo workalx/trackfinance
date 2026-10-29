@@ -79,6 +79,8 @@ export function toEntry(tx, { itemId, folder, previous }) {
     bankItemId: itemId,
     bankCategory: category(tx).detailed || null,
     currency: tx.iso_currency_code || tx.unofficial_currency_code || null,
+    // The key folder rules are learned under: the bank's merchant, whatever the user renames the store to.
+    bankMerchantKey: normalizeMerchant(storeName(tx)),
   };
   if (previous && previous.note) data.note = previous.note;
   return { id: `plaid_${tx.transaction_id}`, data };

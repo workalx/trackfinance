@@ -109,6 +109,21 @@ test('toEntry builds a deterministic bank entry', () => {
     store: 'Costco', amount: 12.35, folder: 'Продукти',
     source: 'bank', bankTxId: 'tx1', bankItemId: 'item1',
     bankCategory: 'FOOD_AND_DRINK_GROCERIES', currency: 'CAD',
+    bankMerchantKey: 'costco',
+  });
+});
+
+test('toEntry keeps the bank\'s merchant key even when the user renamed the store', () => {
+  const previous = { folder: 'Інше', store: 'Rent', amount: 1200 };
+  const { data } = toEntry(tx({ transaction_id: 'q', merchant_name: null, name: 'ETRANSFER TO JOHN SMITH' }), { itemId: 'item1', folder: 'Інше', previous });
+  assert.equal(data.store, 'Rent');
+  assert.equal(data.bankMerchantKey, normalizeMerchant('Etransfer To John Smith'));
+});
+
+test('normalizeMerchant is stable on its own output', () => {
+  ['POS PURCHASE COSTCO WHOLESALE #1234 TORONTO ON', "McDonald's", 'Tim Hortons Toronto ON'].forEach((name) => {
+    const key = normalizeMerchant(name);
+    assert.equal(normalizeMerchant(key), key);
   });
 });
 
