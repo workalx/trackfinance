@@ -87,10 +87,10 @@ export function toEntry(tx, { itemId, folder, previous }) {
 const dayNumber = (iso) => Date.UTC(...iso.split('-').map((n, i) => (i === 1 ? Number(n) - 1 : Number(n)))) / 86400000;
 
 // An outgoing transfer is the user's own when the same amount arrives on another of their accounts within a few days.
-// Returns the ids of the outgoing transfers that found a partner; each incoming transfer is used once.
-export function pairOwnTransfers(outs, ins) {
+// Returns outgoing id → incoming id for every pair found; each incoming transfer is used once.
+export function matchOwnTransfers(outs, ins) {
+  const pairs = new Map();
   const used = new Set();
-  const paired = new Set();
   outs.forEach((o) => {
     const match = ins.find((i) => !used.has(i.transaction_id)
       && i.account_id !== o.account_id
@@ -98,7 +98,11 @@ export function pairOwnTransfers(outs, ins) {
       && Math.abs(dayNumber(txDate(i)) - dayNumber(txDate(o))) <= TRANSFER_PAIR_DAYS);
     if (!match) return;
     used.add(match.transaction_id);
-    paired.add(o.transaction_id);
+    pairs.set(o.transaction_id, match.transaction_id);
   });
-  return paired;
+  return pairs;
 }
+
+export const pairOwnTransfers = (outs, ins) => new Set(matchOwnTransfers(outs, ins).keys());
+
+export { dayNumber, txDate, cents };
