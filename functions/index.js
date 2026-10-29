@@ -4,7 +4,7 @@ import { setGlobalOptions } from 'firebase-functions/v2';
 import { onCall, onRequest, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
-import { plaid, plaidErrorCode, SECRETS, TOKEN_KEY, PLAID_WEBHOOK_URL } from './src/plaid.js';
+import { plaid, plaidErrorCode, SECRETS, TOKEN_KEY, PLAID_ENV, PLAID_WEBHOOK_URL } from './src/plaid.js';
 import { encryptToken, decryptToken } from './src/crypto.js';
 import { runSync, setItemStatus } from './src/sync.js';
 import { verifyPlaidWebhook } from './src/webhook.js';
@@ -115,6 +115,30 @@ export const disconnectAllBanks = onCall({ secrets: SECRETS }, (req) => guarded(
   const snaps = await db().collection('plaidItems').where('uid', '==', uid).get();
   for (const snap of snaps.docs) await removeItem(snap);
   return { ok: true, removed: snaps.size };
+}));
+
+// Sandbox only: adds today-dated test purchases to a connected test bank and asks Plaid to announce them,
+// so the whole import path can be tried without real money. Needs a bank connected as user_transactions_dynamic.
+const SANDBOX_PURCHASES = [
+  { amount: 86.4, description: 'Costco Wholesale' },
+  { amount: 65, description: 'Rogers Wireless Bill Payment' },
+  { amount: 1200, description: 'INTERAC E-TRANSFER TO JOHN SMITH' },
+  { amount: -2500, description: 'PAYROLL DEPOSIT ACME CORP' },
+];
+
+export const sandboxAddPurchases = onCall({ secrets: SECRETS }, (req) => guarded('sandboxAddPurchases', async () => {
+  if (PLAID_ENV.value() !== 'sandbox') throw new HttpsError('failed-precondition', 'Sandbox only.');
+  const uid = requireUser(req);
+  const token = accessToken(await ownedItem(uid, req.data?.itemId));
+  const today = new Date().toISOString().slice(0, 10);
+  await plaid().sandboxTransactionsCreate({
+    access_token: token,
+    transactions: SANDBOX_PURCHASES.map((p) => ({
+      ...p, date_transacted: today, date_posted: today, iso_currency_code: 'CAD',
+    })),
+  });
+  await plaid().sandboxItemFireWebhook({ access_token: token, webhook_code: 'SYNC_UPDATES_AVAILABLE' });
+  return { ok: true, added: SANDBOX_PURCHASES.length };
 }));
 
 const verificationKeys = new Map();
