@@ -12,3 +12,16 @@ export function normalizeMerchant(name) {
   else if (tokens.length > 2 && PROVINCES.has(tokens[tokens.length - 1])) tokens = tokens.slice(0, -2);
   return tokens.join(' ').replace(/[^\p{L}\p{N}&' ]/gu, '').replace(/\s+/g, ' ').trim();
 }
+
+// Learned folder rules: { [merchant key]: folder }. Moving a bank entry to another folder teaches one.
+export function learnFolderRule(rules, store, folder) {
+  const key = normalizeMerchant(store);
+  return key ? { ...rules, [key]: folder } : rules;
+}
+
+// Follows a folder rename (toFolder) or drops the folder's rules when it is deleted (toFolder null).
+export function rekeyFolderRules(rules, fromFolder, toFolder) {
+  return Object.fromEntries(Object.entries(rules || {})
+    .filter(([, folder]) => folder !== fromFolder || toFolder)
+    .map(([key, folder]) => [key, folder === fromFolder ? toFolder : folder]));
+}

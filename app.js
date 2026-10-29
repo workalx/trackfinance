@@ -10,8 +10,9 @@ import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } 
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
 import {
-  setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, hasBankConnections,
+  setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, hasBankConnections, ICON_BANK,
 } from './bank.js';
+import { learnFolderRule, rekeyFolderRules } from './merchant.js';
 
 let currentUser = null;
 
@@ -63,6 +64,7 @@ function startDataSubscriptions() {
       currency: CURRENCIES.includes(data.currency) ? data.currency : DEFAULT_CURRENCY,
       recurring: Array.isArray(data.recurring) ? data.recurring : [],
       budgets: data.budgets && typeof data.budgets === 'object' ? data.budgets : {},
+      bankFolderRules: data.bankFolderRules && typeof data.bankFolderRules === 'object' ? data.bankFolderRules : {},
       onboardingDone: data.onboardingDone,
     };
     profileLoaded = true;
@@ -590,7 +592,9 @@ function render() {
         row.innerHTML = `
           <div class="entry-main">
             ${entry.recurringId ? `<span class="entry-recurring" title="${escapeHtml(t('recurringBadge'))}" aria-label="${escapeHtml(t('recurringBadge'))}">${ICON_REPEAT}</span>` : ''}
+            ${entry.source === 'bank' ? `<span class="entry-recurring" title="${escapeHtml(t('bankBadge'))}" aria-label="${escapeHtml(t('bankBadge'))}">${ICON_BANK}</span>` : ''}
             <span class="entry-store">${escapeHtml(entry.store)}</span>
+            ${entry.currency && entry.currency !== (profileData.currency || DEFAULT_CURRENCY) ? `<span class="entry-currency">${escapeHtml(entry.currency)}</span>` : ''}
           </div>
           <span class="entry-amount">${formatAmount(entry.amount)}</span>
           <div class="entry-actions">
@@ -917,7 +921,8 @@ function rekeyFolderSettings(fromFolder, toFolder) {
     if (toFolder && map[fromFolder] !== undefined) map[toFolder] = map[fromFolder];
     delete map[fromFolder];
   });
-  return { storesByFolder, removedDefaultStores, budgets };
+  const bankFolderRules = rekeyFolderRules(profileData.bankFolderRules, fromFolder, toFolder);
+  return { storesByFolder, removedDefaultStores, budgets, bankFolderRules };
 }
 
 async function renameFolder(folder) {
@@ -1367,9 +1372,20 @@ async function deleteAccount() {
   }
 
   showToast(t('deleteAccountWorking'));
+  // Cut the bank links first: if that fails nothing has been deleted yet, so the account stays whole.
+  if (hasBankConnections()) {
+    try {
+      await disconnectAllBanks();
+    } catch (err) {
+      console.error('[account] bank disconnect failed:', err);
+      showToast(t('deleteAccountFailed'), 'over');
+      return;
+    }
+  }
   // Stop listening first, so nothing (recurring payments included) writes again while the data is removed.
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
+  stopBankSubscriptions();
   try {
     const snapshot = await getDocs(collection(db, 'users', user.uid, 'entries'));
     for (let i = 0; i < snapshot.docs.length; i += 450) {
@@ -1927,6 +1943,13 @@ async function editEntry(id) {
   updateDoc(doc(db, 'users', currentUser.uid, 'entries', id), {
     day, month, year, store, folder, amount: parseAmount(result.amount), note: result.note.trim(),
   }).catch((err) => console.error('[entries] update failed:', err));
+
+  // Moving a bank purchase teaches the folder for that shop's future purchases.
+  if (entry.source === 'bank' && folder !== entry.folder) {
+    const bankFolderRules = learnFolderRule(profileData.bankFolderRules || {}, entry.store, folder);
+    profileData = { ...profileData, bankFolderRules };
+    saveProfileFields({ bankFolderRules });
+  }
 }
 
 document.getElementById('entries-list').addEventListener('click', (e) => {
