@@ -5,7 +5,7 @@ import { LEASE_MS, LONGEST_TIMEOUT_MS, claimLease, holdsLease } from '../src/lea
 const NOW = 1_800_000_000_000;
 
 test('a lease outlasts the longest function that can hold it', () => {
-  assert.ok(LONGEST_TIMEOUT_MS >= 540_000);
+  assert.equal(LONGEST_TIMEOUT_MS, 900_000); // Workers cron wall time
   assert.ok(LEASE_MS > LONGEST_TIMEOUT_MS);
 });
 

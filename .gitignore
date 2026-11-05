@@ -1,4 +1,4 @@
-functions/node_modules/
-functions/.secret.local
-.runtime.local
+server/node_modules/
+server/.dev.vars
+server/.wrangler/
 *-debug.log
