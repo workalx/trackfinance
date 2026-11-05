@@ -78,8 +78,13 @@ their bank, sign in to it once, and from then on it just fills in.
 - **Provider: Plaid** (covers the major Canadian banks, ships its own
   bank-picker UI "Plaid Link", returns a spending category per
   transaction, has webhooks).
-- **Server: Firebase Cloud Functions** in this repo (Blaze plan), since
-  Firebase is already in use.
+- ~~Server: Firebase Cloud Functions (Blaze plan)~~ — **superseded
+  2026-11-04**, see "Server move to Cloudflare Workers" below. Google
+  requires a CA$40 prepayment to activate billing; the user has no budget
+  now and plans to sell the app later.
+- **Server: Cloudflare Workers, Free plan** (no card; commercial use
+  allowed, so selling the app later needs no migration). Firebase stays on
+  the free Spark plan (Auth + Firestore).
 - **Every purchase is imported automatically** and **the folder is chosen
   automatically** — no manual "inbox"/approval step.
 - All work happens on branch `feat/bank-sync`; the user reviews, then
@@ -87,9 +92,9 @@ their bank, sign in to it once, and from then on it just fills in.
 - **The Banks section is visible to every user** once merged, even while
   the backend is on Plaid Sandbox. No feature flag / allowlist. Going to
   Production later is a secrets + Plaid-dashboard change, not a UI release.
-- **Testing webhooks:** the functions (only — not rules, not hosting) may
-  be deployed with Sandbox keys to `trackfinance-505602` so Plaid can reach
-  `plaidWebhook`. Claude asks the user right before each deploy.
+- **Testing webhooks:** the Worker may be deployed with Sandbox keys to the
+  user's Cloudflare account so Plaid can reach the webhook. Claude asks the
+  user right before each deploy.
 - **Recurring payments vs bank:** when the user has a bank connected and
   also has recurring payments set up, the app warns once (right after a
   connection succeeds, and in the Banks section while both exist) that
@@ -194,7 +199,40 @@ tell them apart. Budget-crossing toasts don't need to fire for imports.
 
 ## Architecture
 
-### Server — `functions/` (Cloud Functions for Firebase, Node 22)
+> **2026-11-04 — Server move to Cloudflare Workers.** The behaviour below
+> (endpoints, sync, lease, webhook, data, rules) stays as specified; only
+> the hosting changes. Where this section says "callable", "Secret
+> Manager" or "region", read the Workers equivalent:
+>
+> - Code lives in `server/` (replaces `functions/`), one Worker, deployed
+>   with `wrangler` to the user's own Cloudflare account (Free plan).
+> - **Endpoints:** `POST /api/<name>` for `createLinkToken`,
+>   `exchangePublicToken`, `syncBank`, `disconnectBank`,
+>   `disconnectAllBanks`, `sandboxAddPurchases`; `POST /plaid/webhook`.
+>   The browser sends `Authorization: Bearer <Firebase ID token>`; the
+>   Worker verifies it against Google's securetoken JWKS (issuer
+>   `https://securetoken.google.com/trackfinance-505602`, audience the
+>   project id). CORS allows only the app's origins (GitHub Pages + local
+>   dev server).
+> - **Firestore** is reached through its REST API with a Firebase
+>   service-account key (the user creates it on the free Spark plan and
+>   stores it as a Worker secret). Server-side access bypasses rules, same
+>   as the Admin SDK did. Leases use Firestore REST transactions.
+> - **Plaid** is called with plain `fetch` (the Node SDK doesn't run on
+>   Workers).
+> - **Secrets** (Worker secrets, typed by the user): `PLAID_CLIENT_ID`,
+>   `PLAID_SECRET`, `TOKEN_KEY`, `FIREBASE_SERVICE_ACCOUNT`. Plain vars:
+>   `PLAID_ENV`, `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS`.
+> - **Schedule:** Cron Trigger every 6 h. The Free plan allows only 50
+>   outgoing requests per invocation, so the cron run only lists the
+>   connections and starts one separate invocation per connection (service
+>   binding to itself); each sync then has its own budget.
+> - **Crypto:** WebCrypto (AES-256-GCM, SHA-256) instead of `node:crypto`.
+> - Free-plan limits that shape the code: 10 ms CPU per invocation (network
+>   waits don't count), 50 external subrequests per invocation, 15 min
+>   wall time for cron, 100k requests/day.
+
+### Server — `functions/` (Cloud Functions for Firebase, Node 22) — superseded, see note above
 
 - Callable (auth-required) functions:
   - `createLinkToken` — Link token for the signed-in user
