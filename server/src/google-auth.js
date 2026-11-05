@@ -6,13 +6,19 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/datastore';
 const REFRESH_EARLY_MS = 60_000;
 
+// The key is read on first use, so endpoints that never touch Firestore (like refusing an unsigned webhook)
+// still work while the secret is missing.
 export function createTokenSource(serviceAccountJson, { fetch, now = Date.now }) {
-  const sa = JSON.parse(serviceAccountJson);
+  let sa = null;
   let cached = null;
   let keyPromise = null;
 
   return async function getAccessToken() {
     if (cached && cached.expiresAt - REFRESH_EARLY_MS > now()) return cached.token;
+    if (!sa) {
+      if (!serviceAccountJson) throw new Error('FIREBASE_SERVICE_ACCOUNT secret is not set');
+      sa = JSON.parse(serviceAccountJson);
+    }
     keyPromise ||= importPKCS8(sa.private_key, 'RS256');
     const iat = Math.floor(now() / 1000);
     const assertion = await new SignJWT({ scope: SCOPE })

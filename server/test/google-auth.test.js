@@ -30,3 +30,8 @@ test('a service-account token is fetched once and reused until it nearly expires
   });
   assert.equal(payload.scope, 'https://www.googleapis.com/auth/datastore');
 });
+
+test('a missing service account only fails when a token is actually needed', async () => {
+  const token = createTokenSource(undefined, { fetch: async () => { throw new Error('no fetch expected'); } });
+  await assert.rejects(token(), /FIREBASE_SERVICE_ACCOUNT/);
+});

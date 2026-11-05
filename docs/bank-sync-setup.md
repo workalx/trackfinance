@@ -1,44 +1,70 @@
 # Підключення банків (Plaid): налаштування
 
-Серверна частина живе в `functions/` (Cloud Functions, регіон `northamerica-northeast1`).
-Секрети Plaid і ключі доступу до банків ніколи не потрапляють у браузер чи git.
+Серверна частина — це Cloudflare Worker у папці `server/` (тариф Free, без картки).
+Firebase залишається на безкоштовному тарифі Spark (вхід + Firestore).
+Секрети Plaid, ключі доступу до банків і ключ сервісного акаунта Firebase ніколи не потрапляють у браузер чи git.
 
 ## Один раз
 
-1. **Firebase на тарифі Blaze**: console.firebase.google.com → проєкт `trackfinance-505602` →
-   Upgrade → Blaze. Додайте budget alert (наприклад, $5).
-2. **Ключі Plaid**: dashboard.plaid.com → Developers → Keys. Потрібні `client_id` і `Sandbox secret`.
-3. **Firebase CLI**:
+Усі команди виконуються в папці `server/`:
+
+```bash
+cd server
+```
+```bash
+npm install
+```
+
+1. **Акаунт Cloudflare**: зареєструйтеся на dash.cloudflare.com (безкоштовно), потім:
    ```bash
-   npm install -g firebase-tools
-   firebase login
+   npx wrangler login
    ```
-4. **Залежності функцій** (з кореня репозиторію):
+   У браузері підтвердіть доступ.
+2. **Перше викладання** (створює Worker):
    ```bash
-   npm install --prefix functions
+   npx wrangler deploy
    ```
-5. **Секрети.** Кожна команда спитає значення, і ви вводите його самі:
+   Якщо Cloudflare попросить вибрати піддомен `workers.dev`, придумайте будь-який.
+   У кінці буде адреса на кшталт `https://trackfinance-bank.<ваш-піддомен>.workers.dev`. Вона знадобиться в кроці 5.
+3. **Ключ сервісного акаунта Firebase**: console.firebase.google.com → проєкт → ⚙️ Project settings →
+   **Service accounts** → **Generate new private key**. Завантажиться файл `.json`.
+   ⚠️ Нікуди його не надсилайте й не кладіть у папку проєкту.
+   Передайте його Worker'у (PowerShell, шлях до файлу свій):
    ```bash
-   firebase functions:secrets:set PLAID_CLIENT_ID
-   firebase functions:secrets:set PLAID_SECRET
-   firebase functions:secrets:set TOKEN_KEY
+   Get-Content "$HOME\Downloads\trackfinance-505602-firebase-adminsdk.json" -Raw | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT
    ```
-   `TOKEN_KEY` — випадковий ключ шифрування. Згенеруйте його так і вставте результат:
+   Після цього файл можна видалити.
+4. **Ключі Plaid** (dashboard.plaid.com → Developers → Keys). Кожна команда спитає значення, і ви вводите його самі:
+   ```bash
+   npx wrangler secret put PLAID_CLIENT_ID
+   ```
+   ```bash
+   npx wrangler secret put PLAID_SECRET
+   ```
+   ```bash
+   npx wrangler secret put TOKEN_KEY
+   ```
+   Для `PLAID_SECRET` вставте **Sandbox secret**. `TOKEN_KEY` — випадковий ключ шифрування, згенеруйте його так:
    ```bash
    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
    ```
    ⚠️ Якщо `TOKEN_KEY` змінити, уже підключені банки доведеться підключити заново.
+5. **Адреса Worker'а в застосунку**: у `bank.js` замініть `BANK_API_URL` на адресу з кроку 2.
 
-## Викладання
+## Викладання змін
 
 ```bash
-firebase deploy --only functions
+npx wrangler deploy
 ```
 
-Правила Firestore (`firestore.rules`) викладаються окремо:
-
+Логи в реальному часі:
 ```bash
-firebase deploy --only firestore:rules
+npx wrangler tail
+```
+
+Правила Firestore (`firestore.rules`) викладаються окремо через Firebase CLI (працює на тарифі Spark):
+```bash
+npx -y firebase-tools@15.34.2 deploy --only firestore:rules --project trackfinance-505602
 ```
 
 Сайт (GitHub Pages) оновлюється сам після злиття в `main`.
@@ -46,32 +72,37 @@ firebase deploy --only firestore:rules
 ## Перевірка в Sandbox
 
 1. Відкрийте застосунок, увійдіть → Налаштування → Банки → «+ Підключити банк».
-2. У вікні Plaid виберіть будь-який тестовий банк і увійдіть з логіном
-   `user_transactions_dynamic` (пароль будь-який). У звичайному тестовому логіні `user_good` /
-   `pass_good` не можна додавати нові покупки.
+2. У вікні Plaid виберіть будь-який тестовий банк і увійдіть з логіном `user_transactions_dynamic`
+   (пароль будь-який). Зі звичайним тестовим логіном `user_good` / `pass_good` додати нові покупки не можна.
 3. Покупки імпортуються лише з дня підключення, а тестова історія Plaid старіша. Тому відразу після
    підключення витрат не буде, і це нормально.
 4. Додайте «сьогоднішні» тестові покупки. Для цього в консолі браузера на сторінці застосунку виконайте
-   (`<itemId>` — id підключення з колекції `users/<uid>/bankConnections`):
+   (`<itemId>` — id підключення з колекції `users/<uid>/bankConnections`, `<URL>` — адреса Worker'а):
    ```js
-   const { httpsCallable } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js');
-   const { functions } = await import('./firebase-config.js');
-   await httpsCallable(functions, 'sandboxAddPurchases')({ itemId: '<itemId>' });
+   const { auth } = await import('./firebase-config.js?v=2');
+   await fetch('<URL>/api/sandboxAddPurchases', {
+     method: 'POST',
+     headers: { authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'content-type': 'application/json' },
+     body: JSON.stringify({ itemId: '<itemId>' }),
+   }).then((r) => r.json());
    ```
    Через кілька секунд мають з'явитися Costco, рахунок Rogers та e-Transfer зі значком банку.
    Зарплата з'явитися не повинна.
-5. Логи сервера:
-   ```bash
-   firebase functions:log
-   ```
+
+## Ліміти безкоштовного тарифу Cloudflare
+
+- 100 000 запитів на день, ~10 мс процесорного часу на запит (очікування мережі не рахується).
+- До 50 зовнішніх запитів за один виклик, тому синхронізація за розкладом (кожні 6 годин) запускає
+  окремий виклик на кожен банк.
+- Коли користувачів стане багато: тариф Workers Paid (~$5/міс), код міняти не треба.
 
 ## Перехід на справжні банки (пізніше)
 
 1. У Plaid Dashboard подайте заявку на Production і отримайте Production secret.
-2. `firebase functions:secrets:set PLAID_SECRET` (Production secret).
-3. У `functions/.env` змініть `PLAID_ENV=production`.
+2. `npx wrangler secret put PLAID_SECRET` (Production secret).
+3. У `server/wrangler.toml` змініть `PLAID_ENV = "production"`.
 4. Для банків з входом через OAuth (більшість великих канадських банків) зареєструйте redirect URI
    у Plaid Dashboard → Developers → API → Allowed redirect URIs.
-5. `firebase deploy --only functions`.
+5. `npx wrangler deploy`.
 
-Функція `sandboxAddPurchases` у Production сама відмовляє, тож її можна не видаляти.
+Ендпоінт `sandboxAddPurchases` у Production сам відмовляє, тож його можна не видаляти.

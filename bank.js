@@ -1,9 +1,11 @@
 // Bank connections (Plaid): the Banks card in Settings and the Plaid Link flow.
-// Everything that touches the bank runs in Cloud Functions; this module only calls them and shows their results.
-import { db, functions } from './firebase-config.js?v=2';
+// Everything that touches the bank runs in the bank-sync Worker (server/); this module only calls it and shows
+// the results.
+import { auth, db } from './firebase-config.js?v=2';
 import { collection, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
 
+// Where `npx wrangler deploy` (in server/) published the Worker.
+const BANK_API_URL = 'https://trackfinance-bank.REPLACE-WITH-YOUR-SUBDOMAIN.workers.dev';
 const PLAID_LINK_URL = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
 const ICON_BANK = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5M5 10v8M9.7 10v8M14.3 10v8M19 10v8M3.5 20.5h17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -19,7 +21,19 @@ let plaidLoading = null;
 let busy = false;
 
 const t = (key) => deps.t(key);
-const call = (name, data = {}) => httpsCallable(functions, name)(data).then((res) => res.data);
+// The Worker checks the Firebase ID token to know who is asking.
+async function call(name, data = {}) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('not signed in');
+  const res = await fetch(`${BANK_API_URL}/api/${name}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${await user.getIdToken()}`, 'content-type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`[bank] ${name} failed: ${res.status} ${body.error || ''}`);
+  return body;
+}
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));

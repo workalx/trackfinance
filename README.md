@@ -10,12 +10,12 @@ A personal expense tracker PWA — add spending by folder and store, review it a
 - **Folders & stores** — three built-in folders (Products, Mandatory payments, Other) plus custom folders; add stores from the entry form, the manage-stores screen, or an explicit "Add store" button
 - **Reports** — Month / Year / custom Period views, per-folder totals, per-store breakdown, and a print-friendly layout
 - **Settings sidebar** — switch language (Українська / English / Русский) and theme (light / dark) instantly, no reload; both sync to your account
-- **Bank sync (Plaid)** — connect a bank in Settings and card purchases are added automatically, sorted into folders by category; moving one teaches the folder for that shop. Server side lives in `functions/` (Cloud Functions); setup in `docs/bank-sync-setup.md`
+- **Bank sync (Plaid)** — connect a bank in Settings and card purchases are added automatically, sorted into folders by category; moving one teaches the folder for that shop. Server side is a Cloudflare Worker in `server/`; setup in `docs/bank-sync-setup.md`
 - **PWA** — installable, works offline for previously loaded data via a service worker and Firestore's local cache
 
 ## Tech stack
 
-Vanilla JavaScript (ES modules), no build step or framework. Firebase Authentication + Firestore for auth and data, Cloud Functions + Plaid for bank sync. Hosted on GitHub Pages.
+Vanilla JavaScript (ES modules), no build step or framework. Firebase Authentication + Firestore for auth and data, a Cloudflare Worker + Plaid for bank sync. Hosted on GitHub Pages.
 
 ## Author
 
