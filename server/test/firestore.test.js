@@ -52,7 +52,7 @@ test('batchWrite sends exists preconditions and reports each write', async () =>
     { set: 'users/u/entries/plaid_a', data: { amount: 1 } },
     { update: 'users/u/entries/plaid_b', data: { amount: 2 }, mustExist: true },
     { delete: 'users/u/entries/plaid_c' },
-    { arrayUnion: 'users/u', field: ['storesByFolder', "Обов'язкові платежі"], values: ['Rogers'] },
+    { arrayUnion: 'users/u', fields: [{ field: ['storesByFolder', "Обов'язкові платежі"], values: ['Rogers'] }, { field: ['storesByFolder', 'Інше'], values: ['Netflix', 'Uber'] }] },
   ]);
   assert.deepEqual(results, [{ ok: true, code: 0 }, { ok: false, code: 5 }, { ok: true, code: 0 }, { ok: true, code: 0 }]);
   const [set, update, del, union] = fetch.calls[0].body.writes;
@@ -61,9 +61,10 @@ test('batchWrite sends exists preconditions and reports each write', async () =>
   assert.deepEqual(update.updateMask, { fieldPaths: ['amount'] });
   assert.deepEqual(update.currentDocument, { exists: true });
   assert.equal(del.delete, `${NAME}/users/u/entries/plaid_c`);
-  assert.deepEqual(union.transform.fieldTransforms, [{
-    fieldPath: "storesByFolder.`Обов'язкові платежі`", appendMissingElements: { values: [{ stringValue: 'Rogers' }] },
-  }]);
+  assert.deepEqual(union.transform.fieldTransforms, [
+    { fieldPath: "storesByFolder.`Обов'язкові платежі`", appendMissingElements: { values: [{ stringValue: 'Rogers' }] } },
+    { fieldPath: 'storesByFolder.`Інше`', appendMissingElements: { values: [{ stringValue: 'Netflix' }, { stringValue: 'Uber' }] } },
+  ]);
 });
 
 test('a transaction reads and commits under one transaction id', async () => {
@@ -93,4 +94,16 @@ test('a transaction aborted by contention is retried', async () => {
   await db(fetch).runTransaction(async (tx) => { runs += 1; await tx.get('a/b'); tx.set('a/b', { x: 1 }); });
   assert.equal(runs, 2);
   assert.equal(fetch.calls[5].body.transaction, 'T2');
+});
+
+test('a transaction whose read is aborted is retried as the same transaction', async () => {
+  const fetch = fakeFetch([
+    [200, { transaction: 'T1' }], [409, { error: { status: 'ABORTED' } }],
+    [200, { transaction: 'T2' }], [200, { name: `${NAME}/a/b`, fields: {} }], [200, {}],
+  ]);
+  let runs = 0;
+  await db(fetch).runTransaction(async (tx) => { runs += 1; await tx.get('a/b'); tx.set('a/b', { x: 1 }); });
+  assert.equal(runs, 2);
+  assert.deepEqual(fetch.calls[2].body, { options: { readWrite: { retryTransaction: 'T1' } } });
+  assert.equal(fetch.calls[4].body.transaction, 'T2');
 });

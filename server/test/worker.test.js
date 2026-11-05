@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createApp, internalKey } from '../src/worker.js';
+import { createApp, internalKey, createBudget, CRON_BATCH } from '../src/worker.js';
 import { fakeFirestore, fakePlaid } from './fakes.js';
 
 const ORIGIN = 'https://workalx.github.io';
@@ -90,16 +90,28 @@ test('the internal sync route needs the internal key', async () => {
   assert.equal((await app.fetch(post('/internal/sync/i1', { headers: { 'x-internal-key': 'guess' } }), env, exec)).status, 403);
 });
 
-test('the cron starts one separate sync per connected bank, without calling Plaid itself', async () => {
+test('each cron run syncs the banks waiting longest, within the service-binding cap', async () => {
   const docs = {};
-  for (let i = 0; i < 60; i += 1) docs[`plaidItems/i${i}`] = { uid: 'u1', status: 'ok' };
+  for (let i = 0; i < 60; i += 1) {
+    docs[`plaidItems/i${i}`] = { uid: 'u1', status: 'ok', lastSyncAt: i < 5 ? null : new Date(Date.UTC(2026, 10, 4, 0, 60 - i)) };
+  }
   docs['plaidItems/broken'] = { uid: 'u1', status: 'login_required' };
   const { app, env, exec, plaid, selfCalls, waits } = setup({ docs });
-  await app.scheduled({ cron: '0 */6 * * *' }, env, exec);
+  await app.scheduled({ cron: '0 * * * *' }, env, exec);
   await Promise.all(waits);
-  assert.equal(selfCalls.length, 60);
+  assert.equal(selfCalls.length, CRON_BATCH);
+  assert.ok(CRON_BATCH <= 30);
   assert.equal(plaid.calls.length, 0);
   const key = await internalKey(env);
   assert.ok(selfCalls.every((c) => c.init.headers['x-internal-key'] === key && c.init.method === 'POST'));
-  assert.ok(selfCalls.some((c) => c.url.endsWith('/internal/sync/i59')));
+  const synced = selfCalls.map((c) => c.url.split('/').pop());
+  ['i0', 'i1', 'i2', 'i3', 'i4', 'i59', 'i58'].forEach((id) => assert.ok(synced.includes(id), id));
+  assert.ok(!synced.includes('i5'));
+});
+
+test('a request budget counts outgoing requests', async () => {
+  const budget = createBudget(50, async () => new Response('{}'));
+  await budget.fetch('https://a.example');
+  await budget.fetch('https://b.example');
+  assert.equal(budget.remaining(), 48);
 });

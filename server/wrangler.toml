@@ -3,7 +3,7 @@ main = "src/worker.js"
 compatibility_date = "2026-10-01"
 
 [triggers]
-crons = ["0 */6 * * *"]
+crons = ["0 * * * *"]
 
 # The cron reaches each bank's sync through this binding to the Worker itself.
 [[services]]

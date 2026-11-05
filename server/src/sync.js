@@ -10,6 +10,9 @@ import { plaidErrorCode } from './plaid.js';
 const MAX_ROUNDS = 3;
 const PAGE_RESTARTS = 3;
 const BATCH_LIMIT = 500;
+// Outgoing requests one more round can take (lease, reads, a Plaid page, writes, cursor), with room to spare.
+// The Workers Free plan allows 50 per invocation.
+const ROUND_REQUEST_RESERVE = 20;
 const FIXED_FOLDERS = [FOLDERS.products, FOLDERS.mandatory, FOLDERS.other];
 // Mirrors DEFAULT_STORES_BY_FOLDER in app.js: these stores are already offered without being saved.
 const DEFAULT_STORES_BY_FOLDER = { [FOLDERS.products]: ['Walmart', 'Dollarama', 'Freshco', 'Costco'] };
@@ -33,11 +36,13 @@ function takeLease(db, path, leaseId, now) {
 }
 
 // Releases the lease, or keeps it and returns true when someone asked for another round meanwhile.
-function finishRound(db, path, leaseId, now) {
+// Without enough requests left for a round, the lease is released with syncAgain still set: the next
+// webhook, "Sync now" or cron run picks it up.
+function finishRound(db, path, leaseId, now, canRunRound) {
   return db.runTransaction(async (tx) => {
     const data = await tx.get(path);
     if (!holdsLease(data, leaseId, now())) return false;
-    const again = data.syncAgain === true;
+    const again = data.syncAgain === true && canRunRound;
     tx.update(path, again ? { syncAgain: false } : FREE_LEASE);
     return again;
   });
@@ -106,12 +111,13 @@ async function syncOnce(itemId, { db, plaid, tokenKey, now }, leaseId) {
   // Re-checked right before writing: a connection removed while Plaid was answering must not get entries back.
   if (!holdsLease(await db.get(path), leaseId, now())) throw new LeaseLost();
   const createdAt = new Date(now());
-  const ops = [
-    ...plan.writes.map(({ id, data, merge }) => (merge
-      ? { update: entryPath(id), data, mustExist: true }
-      : { set: entryPath(id), data: { ...data, createdAt } })),
-    ...plan.deletes.map((id) => ({ delete: entryPath(id) })),
-  ];
+  // One request may write each document only once: a delete wins over any write to the same entry.
+  const byPath = new Map();
+  plan.writes.forEach(({ id, data, merge }) => byPath.set(entryPath(id), merge
+    ? { update: entryPath(id), data, mustExist: true }
+    : { set: entryPath(id), data: { ...data, createdAt } }));
+  plan.deletes.forEach((id) => byPath.set(entryPath(id), { delete: entryPath(id) }));
+  const ops = [...byPath.values()];
   // Any failure other than a missing entry keeps the cursor where it was, so the next sync retries the whole batch
   // (entry ids are deterministic, so retrying can't duplicate anything).
   for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
@@ -124,9 +130,17 @@ async function syncOnce(itemId, { db, plaid, tokenKey, now }, leaseId) {
   const storesByFolder = profile.storesByFolder;
   const newStores = plan.stores.filter(({ folder, store }) => !(DEFAULT_STORES_BY_FOLDER[folder] || []).includes(store)
     && !((storesByFolder || {})[folder] || []).includes(store));
+  // A nicety for the store suggestions: one write to the profile, and a failure never blocks the sync.
   if (newStores.length && storesByFolder !== undefined) {
-    const results = await db.batchWrite(newStores.map(({ folder, store }) => ({ arrayUnion: userPath, field: ['storesByFolder', folder], values: [store] })));
-    if (results.some((r) => !r.ok)) console.warn('[sync] store list update failed', { itemId });
+    const byFolder = new Map();
+    newStores.forEach(({ folder, store }) => byFolder.set(folder, new Set([...(byFolder.get(folder) || []), store])));
+    const fields = [...byFolder].map(([folder, stores]) => ({ field: ['storesByFolder', folder], values: [...stores] }));
+    try {
+      const [result] = await db.batchWrite([{ arrayUnion: userPath, fields }]);
+      if (!result.ok) console.warn('[sync] store list update failed', { itemId, code: result.code });
+    } catch (err) {
+      console.warn('[sync] store list update failed', { itemId, message: err.message });
+    }
   }
 
   // The cursor only moves forward under our own lease, so an overtaken sync can't rewind it.
@@ -148,7 +162,8 @@ export async function runSync(itemId, deps) {
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       await syncOnce(itemId, ctx, leaseId);
-      if (!(await finishRound(db, path, leaseId, now))) return;
+      const canRunRound = !ctx.budget || ctx.budget.remaining() >= ROUND_REQUEST_RESERVE;
+      if (!(await finishRound(db, path, leaseId, now, canRunRound))) return;
     }
     await releaseLease(db, path, leaseId, now);
   } catch (err) {

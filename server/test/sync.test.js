@@ -79,3 +79,51 @@ test('a bank that needs a new sign-in is marked so', async () => {
   assert.equal(db.docs.get('users/u1/bankConnections/i1').status, 'login_required');
   assert.equal(db.docs.get('plaidItems/i1').syncLeaseId, null);
 });
+
+const rogersTx = (id) => ({ ...costco, transaction_id: id, merchant_name: 'Rogers', personal_finance_category: { primary: 'RENT_AND_UTILITIES', detailed: 'RENT_AND_UTILITIES_TELEPHONE' } });
+const netflixTx = (id) => ({ ...costco, transaction_id: id, merchant_name: 'Netflix', personal_finance_category: { primary: 'ENTERTAINMENT', detailed: 'ENTERTAINMENT_TV_AND_MOVIES' } });
+
+test('several purchases at new stores update the store lists in one write', async () => {
+  const db = await setup();
+  await runSync('i1', { db, plaid: onePage([rogersTx('r1'), rogersTx('r2'), netflixTx('n1'), netflixTx('n2')]), tokenKey, now: () => NOW });
+  assert.deepEqual(db.docs.get('users/u1').storesByFolder, { "Обов'язкові платежі": ['Rogers'], 'Інше': ['Netflix'] });
+  assert.equal(db.docs.get('plaidItems/i1').cursor, 'c1');
+});
+
+test('a transaction modified and removed in the same batch ends up deleted', async () => {
+  const db = await setup();
+  db.docs.set('users/u1/entries/plaid_t1', { folder: 'Продукти', store: 'Costco', amount: 80 });
+  const plaid = fakePlaid({
+    '/transactions/sync': () => ({ added: [], modified: [costco], removed: [{ transaction_id: 't1' }], next_cursor: 'c3', has_more: false }),
+  });
+  await runSync('i1', { db, plaid, tokenKey, now: () => NOW });
+  assert.equal(db.docs.has('users/u1/entries/plaid_t1'), false);
+  assert.equal(db.docs.get('plaidItems/i1').cursor, 'c3');
+});
+
+// A second sync arriving while the first runs asks for another round; the round only runs if requests are left.
+function plaidAskingForAnotherRound(db) {
+  return fakePlaid({
+    '/transactions/sync': (body, calls) => {
+      if (calls.length === 1) db.docs.set('plaidItems/i1', { ...db.docs.get('plaidItems/i1'), syncAgain: true });
+      return { added: [], modified: [], removed: [], next_cursor: `c${calls.length}`, has_more: false };
+    },
+  });
+}
+
+test('another round runs when the request budget allows it', async () => {
+  const db = await setup();
+  const plaid = plaidAskingForAnotherRound(db);
+  await runSync('i1', { db, plaid, tokenKey, now: () => NOW, budget: { remaining: () => 50 } });
+  assert.equal(plaid.calls.length, 2);
+});
+
+test('with too few requests left, the extra round is left for the next sync', async () => {
+  const db = await setup();
+  const plaid = plaidAskingForAnotherRound(db);
+  await runSync('i1', { db, plaid, tokenKey, now: () => NOW, budget: { remaining: () => 10 } });
+  assert.equal(plaid.calls.length, 1);
+  const item = db.docs.get('plaidItems/i1');
+  assert.equal(item.syncAgain, true);
+  assert.equal(item.syncLeaseId, null);
+});

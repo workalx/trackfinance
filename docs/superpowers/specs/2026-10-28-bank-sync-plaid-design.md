@@ -223,7 +223,7 @@ tell them apart. Budget-crossing toasts don't need to fire for imports.
 > - **Secrets** (Worker secrets, typed by the user): `PLAID_CLIENT_ID`,
 >   `PLAID_SECRET`, `TOKEN_KEY`, `FIREBASE_SERVICE_ACCOUNT`. Plain vars:
 >   `PLAID_ENV`, `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS`.
-> - **Schedule:** Cron Trigger every 6 h. The Free plan allows only 50
+> - **Schedule:** Cron Trigger every hour, syncing the 25 connections that waited longest (service bindings allow at most 32 invocations per request). The Free plan allows only 50
 >   outgoing requests per invocation, so the cron run only lists the
 >   connections and starts one separate invocation per connection (service
 >   binding to itself); each sync then has its own budget.

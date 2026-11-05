@@ -43,7 +43,9 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
       return {
         transform: {
           document: fullName(op.arrayUnion),
-          fieldTransforms: [{ fieldPath: fieldPath(...op.field), appendMissingElements: { values: op.values.map(toValue) } }],
+          fieldTransforms: op.fields.map(({ field, values }) => ({
+            fieldPath: fieldPath(...field), appendMissingElements: { values: values.map(toValue) },
+          })),
         },
       };
     }
@@ -90,9 +92,12 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
 
   const commit = (ops) => request(`${base}:commit`, { writes: ops.map(toWrite) });
 
+  // Contention aborts a transaction (HTTP 409) at a read or at the commit; either way the whole attempt reruns,
+  // marked as a retry of the previous one so Firestore gives it priority.
   async function runTransaction(fn) {
+    let previous = null;
     for (let attempt = 1; ; attempt += 1) {
-      const { transaction } = await request(`${base}:beginTransaction`, {});
+      const { transaction } = await request(`${base}:beginTransaction`, previous ? { options: { readWrite: { retryTransaction: previous } } } : {});
       const writes = [];
       const tx = {
         get: (path) => get(path, transaction),
@@ -100,18 +105,17 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
         update: (path, data) => writes.push({ update: path, data, mustExist: true }),
         delete: (path) => writes.push({ delete: path }),
       };
-      let result;
       try {
-        result = await fn(tx);
-      } catch (err) {
-        await request(`${base}:rollback`, { transaction }).catch(() => {});
-        throw err;
-      }
-      try {
+        const result = await fn(tx);
         await request(`${base}:commit`, { writes: writes.map(toWrite), transaction });
         return result;
       } catch (err) {
-        if (err.status !== 409 || attempt >= MAX_TX_ATTEMPTS) throw err;
+        const aborted = err instanceof FirestoreError && err.status === 409;
+        if (!aborted || attempt >= MAX_TX_ATTEMPTS) {
+          await request(`${base}:rollback`, { transaction }).catch(() => {});
+          throw err;
+        }
+        previous = transaction;
       }
     }
   }

@@ -8,6 +8,19 @@ import { verifyIdToken } from './firebase-auth.js';
 import { verifyPlaidWebhook, sha256Hex } from './webhook.js';
 
 const CRON_CONCURRENCY = 6;
+// Workers Free: 50 outgoing requests per invocation, and at most 32 Worker invocations per request through a
+// service binding. Each hourly cron run therefore syncs the banks that have waited longest, a batch at a time.
+const FREE_SUBREQUESTS = 50;
+export const CRON_BATCH = 25;
+
+// Counts this invocation's outgoing requests so a sync can stop before the platform cuts it off.
+export function createBudget(limit, baseFetch) {
+  let used = 0;
+  return {
+    fetch: (...args) => { used += 1; return baseFetch(...args); },
+    remaining: () => limit - used,
+  };
+}
 
 // The cron reaches each connection's sync through the SELF service binding with this key, which only
 // someone holding TOKEN_KEY can compute.
@@ -36,20 +49,18 @@ const json = (status, body, origin) => new Response(JSON.stringify(body), {
 });
 
 // Isolate-level caches: a new Google token or Plaid key only when the old one is gone.
-let firestoreCache = null;
+let tokenCache = null;
 const webhookKeys = new Map();
 
 function defaultBuildCtx(env, request) {
-  if (!firestoreCache || firestoreCache.account !== env.FIREBASE_SERVICE_ACCOUNT) {
-    const getAccessToken = createTokenSource(env.FIREBASE_SERVICE_ACCOUNT, { fetch });
-    firestoreCache = {
-      account: env.FIREBASE_SERVICE_ACCOUNT,
-      db: createFirestore({ projectId: env.FIREBASE_PROJECT_ID, getAccessToken, fetch }),
-    };
+  if (!tokenCache || tokenCache.account !== env.FIREBASE_SERVICE_ACCOUNT) {
+    tokenCache = { account: env.FIREBASE_SERVICE_ACCOUNT, getAccessToken: createTokenSource(env.FIREBASE_SERVICE_ACCOUNT, { fetch }) };
   }
+  const budget = createBudget(FREE_SUBREQUESTS, fetch);
   return {
-    db: firestoreCache.db,
-    plaid: createPlaid({ env: env.PLAID_ENV, clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SECRET, fetch }),
+    db: createFirestore({ projectId: env.FIREBASE_PROJECT_ID, getAccessToken: tokenCache.getAccessToken, fetch: budget.fetch }),
+    plaid: createPlaid({ env: env.PLAID_ENV, clientId: env.PLAID_CLIENT_ID, secret: env.PLAID_SECRET, fetch: budget.fetch }),
+    budget,
     tokenKey: env.TOKEN_KEY,
     env,
     webhookUrl: request ? new URL('/plaid/webhook', request.url).href : null,
@@ -124,10 +135,13 @@ export function createApp({ buildCtx = defaultBuildCtx, verifyUser = defaultVeri
       return json(404, { error: 'not-found' }, origin);
     },
 
-    // Each connection syncs in its own invocation (own 50-subrequest budget) through the SELF binding.
+    // Each connection syncs in its own invocation (own request budget) through the SELF binding.
     async scheduled(controller, env, exec) {
       const ctx = buildCtx(env, null);
-      const items = await ctx.db.queryEqual('plaidItems', 'status', 'ok');
+      const waited = (item) => (item.data.lastSyncAt instanceof Date ? item.data.lastSyncAt.getTime() : -Infinity);
+      const items = (await ctx.db.queryEqual('plaidItems', 'status', 'ok'))
+        .sort((a, b) => waited(a) - waited(b))
+        .slice(0, CRON_BATCH);
       const key = await internalKey(env);
       const run = async () => {
         for (let i = 0; i < items.length; i += CRON_CONCURRENCY) {

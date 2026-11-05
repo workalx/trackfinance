@@ -19,10 +19,12 @@ export function fakeFirestore(initial = {}) {
     if (op.delete) { docs.delete(op.delete); return 0; }
     if (op.arrayUnion) {
       const doc = docs.get(op.arrayUnion) || {};
-      let node = doc;
-      op.field.slice(0, -1).forEach((seg) => { node[seg] ||= {}; node = node[seg]; });
-      const last = op.field[op.field.length - 1];
-      node[last] = [...new Set([...(node[last] || []), ...op.values])];
+      op.fields.forEach(({ field, values }) => {
+        let node = doc;
+        field.slice(0, -1).forEach((seg) => { node[seg] ||= {}; node = node[seg]; });
+        const last = field[field.length - 1];
+        node[last] = [...new Set([...(node[last] || []), ...values])];
+      });
       docs.set(op.arrayUnion, doc);
       return 0;
     }
@@ -39,6 +41,9 @@ export function fakeFirestore(initial = {}) {
       .filter(([path, data]) => path.split('/').length === 2 && path.startsWith(`${collection}/`) && data[field] === value)
       .map(([path, data]) => ({ id: path.split('/')[1], data: clone(data) })),
     batchWrite: async (ops) => {
+      // Like Firestore: one request may write each document only once.
+      const paths = ops.map((op) => op.set || op.update || op.delete || op.arrayUnion);
+      if (new Set(paths).size !== paths.length) throw new Error('INVALID_ARGUMENT: multiple writes to the same document');
       if (hooks.beforeBatchWrite) hooks.beforeBatchWrite(docs);
       return ops.map((op) => { const code = apply(op); return { ok: code === 0, code }; });
     },
