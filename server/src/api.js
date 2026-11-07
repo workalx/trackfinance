@@ -100,25 +100,32 @@ export const handlers = {
     const instId = typeof institutionId === 'string' && institutionId ? institutionId : null;
     const { access_token: token, item_id: itemId } = await ctx.plaid('/item/public_token/exchange', { public_token: publicToken });
 
-    // The same bank connected twice would import every purchase twice: keep the existing connection instead.
-    const mine = await ctx.db.queryEqual('plaidItems', 'uid', uid);
-    const existingId = findSameBank(mine.map((r) => ({ id: r.id, institutionId: r.data.institutionId })), instId);
-    if (existingId) {
-      await revokeAccess(token, ctx);
-      return { itemId: existingId, institutionName: name, duplicate: true };
-    }
+    // From here on Plaid has granted access: if saving it fails, revoke it, so no connection is left that the app
+    // doesn't know about (in Production Plaid bills for it).
+    try {
+      // The same bank connected twice would import every purchase twice: keep the existing connection instead.
+      const mine = await ctx.db.queryEqual('plaidItems', 'uid', uid);
+      const existingId = findSameBank(mine.map((r) => ({ id: r.id, institutionId: r.data.institutionId })), instId);
+      if (existingId) {
+        await revokeAccess(token, ctx);
+        return { itemId: existingId, institutionName: name, duplicate: true };
+      }
 
-    const connectedAt = new Date((ctx.now || Date.now)());
-    await ctx.db.commit([
-      {
-        set: itemPath(itemId),
-        data: {
-          uid, token: await encryptToken(token, ctx.tokenKey), cursor: null, institutionId: instId, institutionName: name,
-          connectedOn, connectedAt, status: 'ok', lastSyncAt: null, recentTransfers: [], ...FREE_LEASE, syncAgain: false,
+      const connectedAt = new Date((ctx.now || Date.now)());
+      await ctx.db.commit([
+        {
+          set: itemPath(itemId),
+          data: {
+            uid, token: await encryptToken(token, ctx.tokenKey), cursor: null, institutionId: instId, institutionName: name,
+            connectedOn, connectedAt, status: 'ok', lastSyncAt: null, recentTransfers: [], ...FREE_LEASE, syncAgain: false,
+          },
         },
-      },
-      { set: connectionPath(uid, itemId), data: { institutionName: name, status: 'ok', connectedAt, lastSyncAt: null } },
-    ]);
+        { set: connectionPath(uid, itemId), data: { institutionName: name, status: 'ok', connectedAt, lastSyncAt: null } },
+      ]);
+    } catch (err) {
+      await revokeAccess(token, ctx).catch((revokeErr) => console.error('[exchangePublicToken] revoke failed', { message: revokeErr.message }));
+      throw err;
+    }
     // No sync here: Plaid sends SYNC_UPDATES_AVAILABLE once the history is ready, and the user isn't kept waiting.
     return { itemId, institutionName: name, duplicate: false };
   },

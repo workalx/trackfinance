@@ -54,7 +54,10 @@ async function postJson(fetch, url, init) {
   return json;
 }
 
-export function createPasswordTokenSource({ apiKey, email, password, fetch, now = Date.now }) {
+export function createPasswordTokenSource({ apiKey, email: rawEmail, password: rawPassword, fetch, now = Date.now }) {
+  // Values pasted into `wrangler secret put` often carry a space or line break.
+  const email = String(rawEmail || '').trim();
+  const password = String(rawPassword || '').trim();
   let cached = null;
 
   const signIn = async () => {

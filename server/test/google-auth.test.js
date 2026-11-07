@@ -80,3 +80,11 @@ test('a wrong bank-sync password is reported without the password', async () => 
   const token = createPasswordTokenSource({ apiKey: 'KEY', email: 'e', password: 'secret-pw', fetch });
   await assert.rejects(token(), (err) => /INVALID_LOGIN_CREDENTIALS/.test(err.message) && !err.message.includes('secret-pw'));
 });
+
+test('a line break pasted with the bank-sync email or password is dropped', async () => {
+  let body;
+  const fetch = async (url, init) => { body = JSON.parse(init.body); return new Response(JSON.stringify({ idToken: 'id', refreshToken: 'r', expiresIn: '3600' }), { status: 200 }); };
+  await createPasswordTokenSource({ apiKey: 'KEY', email: ' bank-sync@x.app\r\n', password: 'pw\n', fetch })();
+  assert.equal(body.email, 'bank-sync@x.app');
+  assert.equal(body.password, 'pw');
+});

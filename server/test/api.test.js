@@ -97,3 +97,13 @@ test('a login-required webhook marks the bank', async () => {
   await handleWebhook({ webhook_type: 'ITEM', webhook_code: 'ERROR', item_id: 'i1', error: { error_code: 'ITEM_LOGIN_REQUIRED' } }, ctx);
   assert.equal(ctx.db.docs.get('users/u1/bankConnections/i1').status, 'login_required');
 });
+
+test('if saving a new connection fails, the bank access Plaid just granted is revoked', async () => {
+  const ctx = await ctxWith({}, {
+    '/item/public_token/exchange': () => ({ access_token: 'access-new', item_id: 'i9' }),
+    '/item/remove': () => ({}),
+  });
+  ctx.db.queryEqual = async () => { throw new Error('Firebase sign-in failed: INVALID_EMAIL'); };
+  await assert.rejects(handlers.exchangePublicToken('u1', { publicToken: 'pt', connectedOn: '2026-11-04', institutionId: 'ins_td' }, ctx), /INVALID_EMAIL/);
+  assert.deepEqual(ctx.plaid.calls.at(-1), { endpoint: '/item/remove', body: { access_token: 'access-new' } });
+});
