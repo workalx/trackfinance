@@ -15,11 +15,14 @@ export const plaidErrorCode = (err) => (err instanceof PlaidError ? err.code : n
 export function createPlaid({ env, clientId, secret, fetch }) {
   const host = HOSTS[env];
   if (!host) throw new Error(`unknown PLAID_ENV ${env}`);
+  // Keys pasted into `wrangler secret put` often carry a space or line break.
+  const id = String(clientId || '').trim();
+  const key = String(secret || '').trim();
   return async function plaid(endpoint, body) {
     const res = await fetch(`${host}${endpoint}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...body, client_id: clientId, secret }),
+      body: JSON.stringify({ ...body, client_id: id, secret: key }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new PlaidError(res.status, json);

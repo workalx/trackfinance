@@ -35,3 +35,12 @@ test('a Plaid error message names what Plaid objected to', async () => {
   assert.match(err.message, /country_codes must be one of US/);
   assert.doesNotMatch(err.message, /sec/);
 });
+
+test('stray spaces or a newline pasted with the keys are dropped', async () => {
+  const bodies = [];
+  const fetch = async (url, init) => { bodies.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); };
+  const plaid = createPlaid({ env: 'sandbox', clientId: ' cid\r\n', secret: '\tsec ', fetch });
+  await plaid('/item/remove', {});
+  assert.equal(bodies[0].client_id, 'cid');
+  assert.equal(bodies[0].secret, 'sec');
+});
