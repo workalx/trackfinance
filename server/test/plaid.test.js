@@ -27,3 +27,11 @@ test('a Plaid error carries its error code', async () => {
 test('an unknown Plaid environment is refused', () => {
   assert.throws(() => createPlaid({ env: 'prod', clientId: 'c', secret: 's', fetch }));
 });
+
+test('a Plaid error message names what Plaid objected to', async () => {
+  const fetch = async () => new Response(JSON.stringify({ error_code: 'INVALID_FIELD', error_message: 'country_codes must be one of US' }), { status: 400 });
+  const plaid = createPlaid({ env: 'sandbox', clientId: 'cid', secret: 'sec', fetch });
+  const err = await plaid('/link/token/create', {}).catch((e) => e);
+  assert.match(err.message, /country_codes must be one of US/);
+  assert.doesNotMatch(err.message, /sec/);
+});

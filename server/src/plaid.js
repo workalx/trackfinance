@@ -3,7 +3,8 @@ const HOSTS = { sandbox: 'https://sandbox.plaid.com', production: 'https://produ
 
 export class PlaidError extends Error {
   constructor(status, body) {
-    super(`Plaid ${status}: ${body?.error_code || 'error'}`);
+    // Plaid's own explanation goes in the message (it names fields, never credentials) so the Worker log shows it.
+    super(`Plaid ${status}: ${body?.error_code || 'error'}${body?.error_message ? ` — ${body.error_message}` : ''}`);
     this.status = status;
     this.code = body?.error_code || null;
   }
