@@ -214,15 +214,20 @@ tell them apart. Budget-crossing toasts don't need to fire for imports.
 >   `https://securetoken.google.com/trackfinance-505602`, audience the
 >   project id). CORS allows only the app's origins (GitHub Pages + local
 >   dev server).
-> - **Firestore** is reached through its REST API with a Firebase
->   service-account key (the user creates it on the free Spark plan and
->   stores it as a Worker secret). Server-side access bypasses rules, same
->   as the Admin SDK did. Leases use Firestore REST transactions.
+> - **Firestore** is reached through its REST API. Google enforces
+>   `iam.disableServiceAccountKeyCreation` on this project (inherited, the
+>   user can't override it), so the Worker signs in as a dedicated Firebase
+>   Auth user (email + password as Worker secrets) and `firestore.rules`
+>   grant that uid access to `plaidItems`, users' `entries` and
+>   `bankConnections`, read of profiles and updates of `storesByFolder`
+>   only (2026-11-07). A service-account key still works if a project
+>   allows it. Leases use Firestore REST transactions.
 > - **Plaid** is called with plain `fetch` (the Node SDK doesn't run on
 >   Workers).
 > - **Secrets** (Worker secrets, typed by the user): `PLAID_CLIENT_ID`,
->   `PLAID_SECRET`, `TOKEN_KEY`, `FIREBASE_SERVICE_ACCOUNT`. Plain vars:
->   `PLAID_ENV`, `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS`.
+>   `PLAID_SECRET`, `TOKEN_KEY`, `BANK_SYNC_EMAIL`, `BANK_SYNC_PASSWORD`. Plain
+>   vars: `PLAID_ENV`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` (public),
+>   `ALLOWED_ORIGINS`.
 > - **Schedule:** Cron Trigger every hour, syncing the 25 connections that waited longest (service bindings allow at most 32 invocations per request). The Free plan allows only 50
 >   outgoing requests per invocation, so the cron run only lists the
 >   connections and starts one separate invocation per connection (service

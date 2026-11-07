@@ -2,7 +2,7 @@
 
 Серверна частина — це Cloudflare Worker у папці `server/` (тариф Free, без картки).
 Firebase залишається на безкоштовному тарифі Spark (вхід + Firestore).
-Секрети Plaid, ключі доступу до банків і ключ сервісного акаунта Firebase ніколи не потрапляють у браузер чи git.
+Секрети Plaid, ключі доступу до банків і пароль службового користувача Firebase ніколи не потрапляють у браузер чи git.
 
 ## Один раз
 
@@ -26,14 +26,29 @@ npm install
    ```
    Якщо Cloudflare попросить вибрати піддомен `workers.dev`, придумайте будь-який.
    У кінці буде адреса на кшталт `https://trackfinance-bank.<ваш-піддомен>.workers.dev`. Вона знадобиться в кроці 5.
-3. **Ключ сервісного акаунта Firebase**: console.firebase.google.com → проєкт → ⚙️ Project settings →
-   **Service accounts** → **Generate new private key**. Завантажиться файл `.json`.
-   ⚠️ Нікуди його не надсилайте й не кладіть у папку проєкту.
-   Передайте його Worker'у (PowerShell, шлях до файлу свій):
-   ```bash
-   Get-Content "$HOME\Downloads\trackfinance-505602-firebase-adminsdk.json" -Raw | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT
-   ```
-   Після цього файл можна видалити.
+3. **Службовий користувач Firebase для Worker'а.** Google забороняє в цьому проєкті ключі сервісних
+   акаунтів (політика `iam.disableServiceAccountKeyCreation`), тому Worker входить у Firebase як окремий
+   користувач, якому правила Firestore дають доступ до банківських даних.
+   1. console.firebase.google.com → проєкт → **Authentication** → **Sign-in method** → **Add new provider** →
+      **Email/Password** → увімкніть перший перемикач → **Save**.
+   2. **Authentication** → **Users** → **Add user**: email, наприклад `bank-sync@trackfinance.app`, і довгий
+      випадковий пароль. Згенерувати його можна так:
+      ```bash
+      node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+      ```
+   3. Скопіюйте **User UID** цього користувача і вставте його у `firestore.rules` замість `BANK_SYNC_UID`
+      (UID не секрет).
+   4. Передайте Worker'у email і пароль:
+      ```bash
+      npx wrangler secret put BANK_SYNC_EMAIL
+      ```
+      ```bash
+      npx wrangler secret put BANK_SYNC_PASSWORD
+      ```
+   5. Викладіть правила Firestore (команда нижче, у розділі «Викладання змін»).
+
+   Якщо ключі сервісних акаунтів у проєкті дозволені, замість цього можна передати ключ:
+   `Get-Content "<шлях до ключа>.json" -Raw | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT`.
 4. **Ключі Plaid** (dashboard.plaid.com → Developers → Keys). Кожна команда спитає значення, і ви вводите його самі:
    ```bash
    npx wrangler secret put PLAID_CLIENT_ID

@@ -2,7 +2,7 @@
 import { handlers, handleWebhook, HttpError } from './api.js';
 import { runSync } from './sync.js';
 import { createFirestore } from './firestore.js';
-import { createTokenSource } from './google-auth.js';
+import { createTokenSource, createPasswordTokenSource } from './google-auth.js';
 import { createPlaid } from './plaid.js';
 import { verifyIdToken } from './firebase-auth.js';
 import { verifyPlaidWebhook, sha256Hex } from './webhook.js';
@@ -53,8 +53,13 @@ let tokenCache = null;
 const webhookKeys = new Map();
 
 function defaultBuildCtx(env, request) {
-  if (!tokenCache || tokenCache.account !== env.FIREBASE_SERVICE_ACCOUNT) {
-    tokenCache = { account: env.FIREBASE_SERVICE_ACCOUNT, getAccessToken: createTokenSource(env.FIREBASE_SERVICE_ACCOUNT, { fetch }) };
+  // A service-account key when the project allows one; otherwise the dedicated bank-sync Firebase user.
+  const identity = env.FIREBASE_SERVICE_ACCOUNT || `${env.BANK_SYNC_EMAIL}:${env.BANK_SYNC_PASSWORD}`;
+  if (!tokenCache || tokenCache.identity !== identity) {
+    const getAccessToken = env.FIREBASE_SERVICE_ACCOUNT
+      ? createTokenSource(env.FIREBASE_SERVICE_ACCOUNT, { fetch })
+      : createPasswordTokenSource({ apiKey: env.FIREBASE_API_KEY, email: env.BANK_SYNC_EMAIL, password: env.BANK_SYNC_PASSWORD, fetch });
+    tokenCache = { identity, getAccessToken };
   }
   const budget = createBudget(FREE_SUBREQUESTS, fetch);
   return {

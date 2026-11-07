@@ -40,3 +40,45 @@ export function createTokenSource(serviceAccountJson, { fetch, now = Date.now })
     return cached.token;
   };
 }
+
+// Used where the project forbids service-account keys: the Worker signs in as a dedicated Firebase user
+// (email + password, kept as Worker secrets) and Firestore rules give that user access to the bank data.
+// Its ID token lasts an hour; the refresh token renews it, and a failed refresh signs in again.
+const IDENTITY_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword';
+const REFRESH_URL = 'https://securetoken.googleapis.com/v1/token';
+
+async function postJson(fetch, url, init) {
+  const res = await fetch(url, init);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Firebase sign-in failed: ${json.error?.message || res.status}`);
+  return json;
+}
+
+export function createPasswordTokenSource({ apiKey, email, password, fetch, now = Date.now }) {
+  let cached = null;
+
+  const signIn = async () => {
+    if (!apiKey || !email || !password) throw new Error('BANK_SYNC_EMAIL / BANK_SYNC_PASSWORD secrets are not set');
+    const json = await postJson(fetch, `${IDENTITY_URL}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    });
+    return { token: json.idToken, refresh: json.refreshToken, expiresAt: now() + Number(json.expiresIn) * 1000 };
+  };
+
+  const refresh = async (refreshToken) => {
+    const json = await postJson(fetch, `${REFRESH_URL}?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }).toString(),
+    });
+    return { token: json.id_token, refresh: json.refresh_token, expiresAt: now() + Number(json.expires_in) * 1000 };
+  };
+
+  return async function getAccessToken() {
+    if (cached && cached.expiresAt - REFRESH_EARLY_MS > now()) return cached.token;
+    cached = cached ? await refresh(cached.refresh).catch(signIn) : await signIn();
+    return cached.token;
+  };
+}
