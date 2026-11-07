@@ -5,7 +5,7 @@ import { auth, db } from './firebase-config.js?v=2';
 import { collection, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 // Where `npx wrangler deploy` (in server/) published the Worker.
-const BANK_API_URL = 'https://trackfinance-bank.REPLACE-WITH-YOUR-SUBDOMAIN.workers.dev';
+const BANK_API_URL = 'https://trackfinance-bank.alexwork201006.workers.dev';
 const PLAID_LINK_URL = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
 const ICON_BANK = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5M5 10v8M9.7 10v8M14.3 10v8M19 10v8M3.5 20.5h17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
