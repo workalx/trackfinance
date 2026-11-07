@@ -7,7 +7,7 @@ service cloud.firestore {
 
     // The bank-sync Worker signs in as this dedicated Firebase user (the project forbids service-account keys).
     function isBankSync() {
-      return request.auth != null && request.auth.uid == 'BANK_SYNC_UID';
+      return request.auth != null && request.auth.uid == 'cTPwOANbtZa5qJDAckFCMbDz9k72';
     }
 
     match /users/{uid} {
