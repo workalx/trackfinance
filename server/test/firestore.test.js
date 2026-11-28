@@ -46,15 +46,20 @@ test('queryEqual runs a structured query on one field', async () => {
   });
 });
 
-test('batchWrite sends exists preconditions and reports each write', async () => {
-  const fetch = fakeFetch([[200, { writeResults: [{}, {}, {}, {}], status: [{}, { code: 5 }, {}, {}] }]]);
-  const results = await db(fetch).batchWrite([
-    { set: 'users/u/entries/plaid_a', data: { amount: 1 } },
-    { update: 'users/u/entries/plaid_b', data: { amount: 2 }, mustExist: true },
-    { delete: 'users/u/entries/plaid_c' },
-    { arrayUnion: 'users/u', fields: [{ field: ['storesByFolder', "Обов'язкові платежі"], values: ['Rogers'] }, { field: ['storesByFolder', 'Інше'], values: ['Netflix', 'Uber'] }] },
-  ]);
-  assert.deepEqual(results, [{ ok: true, code: 0 }, { ok: false, code: 5 }, { ok: true, code: 0 }, { ok: true, code: 0 }]);
+const MIXED_WRITES = [
+  { set: 'users/u/entries/plaid_a', data: { amount: 1 } },
+  { update: 'users/u/entries/plaid_b', data: { amount: 2 }, mustExist: true },
+  { delete: 'users/u/entries/plaid_c' },
+  { arrayUnion: 'users/u', fields: [{ field: ['storesByFolder', "Обов'язкові платежі"], values: ['Rogers'] }, { field: ['storesByFolder', 'Інше'], values: ['Netflix', 'Uber'] }] },
+];
+
+// A Firebase user's token may not call :batchWrite (Firestore answers 403), so writes go through :commit.
+test('batchWrite commits all writes at once with exists preconditions', async () => {
+  const fetch = fakeFetch([[200, { writeResults: [{}, {}, {}, {}] }]]);
+  const results = await db(fetch).batchWrite(MIXED_WRITES);
+  assert.deepEqual(results, [{ ok: true, code: 0 }, { ok: true, code: 0 }, { ok: true, code: 0 }, { ok: true, code: 0 }]);
+  assert.equal(fetch.calls.length, 1);
+  assert.equal(fetch.calls[0].url, `${BASE}:commit`);
   const [set, update, del, union] = fetch.calls[0].body.writes;
   assert.equal(set.update.name, `${NAME}/users/u/entries/plaid_a`);
   assert.equal(set.updateMask, undefined);
@@ -67,10 +72,30 @@ test('batchWrite sends exists preconditions and reports each write', async () =>
   ]);
 });
 
-test('a transaction reads and commits under one transaction id', async () => {
+test('when the joint commit fails, batchWrite commits each write alone and reports each one', async () => {
   const fetch = fakeFetch([
-    [200, { transaction: 'T1' }],
-    [200, { name: `${NAME}/plaidItems/i1`, fields: toFields({ n: 1 }) }],
+    [404, { error: { status: 'NOT_FOUND' } }],
+    [200, {}], [404, { error: { status: 'NOT_FOUND' } }], [200, {}], [403, { error: { status: 'PERMISSION_DENIED' } }],
+  ]);
+  const results = await db(fetch).batchWrite(MIXED_WRITES);
+  assert.deepEqual(results, [{ ok: true, code: 0 }, { ok: false, code: 5 }, { ok: true, code: 0 }, { ok: false, code: 7 }]);
+  assert.equal(fetch.calls.length, 5);
+  assert.ok(fetch.calls.every((c) => c.url === `${BASE}:commit`));
+  assert.deepEqual(fetch.calls.slice(1).map((c) => c.body.writes.length), [1, 1, 1, 1]);
+  assert.deepEqual(fetch.calls[2].body.writes[0].currentDocument, { exists: true });
+});
+
+test('a failed precondition reports gRPC code 9', async () => {
+  const fetch = fakeFetch([[400, { error: { status: 'FAILED_PRECONDITION' } }], [400, { error: { status: 'FAILED_PRECONDITION' } }]]);
+  const results = await db(fetch).batchWrite([{ update: 'users/u/entries/plaid_b', data: { amount: 2 }, mustExist: true }]);
+  assert.deepEqual(results, [{ ok: false, code: 9 }]);
+});
+
+// Transactions are optimistic, like the Firebase client SDKs: a Firebase user's token may not call
+// beginTransaction (Firestore answers 403), so each write carries the updateTime its read saw.
+test('a transaction commits its writes on the condition that what it read is unchanged', async () => {
+  const fetch = fakeFetch([
+    [200, { name: `${NAME}/plaidItems/i1`, fields: toFields({ n: 1 }), updateTime: '2026-11-27T01:00:00.000001Z' }],
     [200, {}],
   ]);
   const out = await db(fetch).runTransaction(async (tx) => {
@@ -79,31 +104,64 @@ test('a transaction reads and commits under one transaction id', async () => {
     return 'done';
   });
   assert.equal(out, 'done');
-  assert.ok(fetch.calls[0].url.endsWith(':beginTransaction'));
-  assert.ok(fetch.calls[1].url.includes('transaction=T1'));
-  assert.equal(fetch.calls[2].body.transaction, 'T1');
-  assert.deepEqual(fetch.calls[2].body.writes[0].updateMask, { fieldPaths: ['n'] });
+  assert.ok(fetch.calls.every((c) => !c.url.includes('beginTransaction') && !c.url.includes('transaction=')));
+  assert.equal(fetch.calls[0].url, `${BASE}/plaidItems/i1`);
+  assert.ok(fetch.calls[1].url.endsWith(':commit'));
+  assert.equal(fetch.calls[1].body.transaction, undefined);
+  const [write] = fetch.calls[1].body.writes;
+  assert.deepEqual(write.updateMask, { fieldPaths: ['n'] });
+  assert.deepEqual(write.currentDocument, { updateTime: '2026-11-27T01:00:00.000001Z' });
 });
 
-test('a transaction aborted by contention is retried', async () => {
+test('a transaction writing a document it found missing requires it to be still missing', async () => {
+  const fetch = fakeFetch([[404, { error: { status: 'NOT_FOUND' } }], [200, {}]]);
+  await db(fetch).runTransaction(async (tx) => { assert.equal(await tx.get('a/b'), null); tx.set('a/b', { x: 1 }); });
+  assert.deepEqual(fetch.calls[1].body.writes[0].currentDocument, { exists: false });
+});
+
+test('only the first write to a document carries its read condition', async () => {
+  const fetch = fakeFetch([[200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't1' }], [200, {}]]);
+  await db(fetch).runTransaction(async (tx) => { await tx.get('a/b'); tx.update('a/b', { x: 1 }); tx.update('a/b', { y: 2 }); });
+  const [first, second] = fetch.calls[1].body.writes;
+  assert.deepEqual(first.currentDocument, { updateTime: 't1' });
+  assert.deepEqual(second.currentDocument, { exists: true });
+});
+
+test('a transaction that only reads sends no commit', async () => {
+  const fetch = fakeFetch([[200, { name: `${NAME}/a/b`, fields: toFields({ x: 1 }), updateTime: 't1' }]]);
+  assert.deepEqual(await db(fetch).runTransaction(async (tx) => tx.get('a/b')), { x: 1 });
+  assert.equal(fetch.calls.length, 1);
+});
+
+test('a transaction whose document changed meanwhile is rerun', async () => {
   const fetch = fakeFetch([
-    [200, { transaction: 'T1' }], [200, { name: `${NAME}/a/b`, fields: {} }], [409, { error: { status: 'ABORTED' } }],
-    [200, { transaction: 'T2' }], [200, { name: `${NAME}/a/b`, fields: {} }], [200, {}],
+    [200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't1' }], [400, { error: { status: 'FAILED_PRECONDITION' } }],
+    [200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't2' }], [200, {}],
   ]);
   let runs = 0;
   await db(fetch).runTransaction(async (tx) => { runs += 1; await tx.get('a/b'); tx.set('a/b', { x: 1 }); });
   assert.equal(runs, 2);
-  assert.equal(fetch.calls[5].body.transaction, 'T2');
+  assert.deepEqual(fetch.calls[3].body.writes[0].currentDocument, { updateTime: 't2' });
 });
 
-test('a transaction whose read is aborted is retried as the same transaction', async () => {
+test('a transaction aborted by contention is rerun', async () => {
   const fetch = fakeFetch([
-    [200, { transaction: 'T1' }], [409, { error: { status: 'ABORTED' } }],
-    [200, { transaction: 'T2' }], [200, { name: `${NAME}/a/b`, fields: {} }], [200, {}],
+    [200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't1' }], [409, { error: { status: 'ABORTED' } }],
+    [200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't1' }], [200, {}],
   ]);
   let runs = 0;
   await db(fetch).runTransaction(async (tx) => { runs += 1; await tx.get('a/b'); tx.set('a/b', { x: 1 }); });
   assert.equal(runs, 2);
-  assert.deepEqual(fetch.calls[2].body, { options: { readWrite: { retryTransaction: 'T1' } } });
-  assert.equal(fetch.calls[4].body.transaction, 'T2');
+});
+
+test('a transaction refused for another reason is not rerun', async () => {
+  const fetch = fakeFetch([
+    [200, { name: `${NAME}/a/b`, fields: {}, updateTime: 't1' }], [403, { error: { message: 'Missing or insufficient permissions.' } }],
+  ]);
+  let runs = 0;
+  await assert.rejects(
+    db(fetch).runTransaction(async (tx) => { runs += 1; await tx.get('a/b'); tx.set('a/b', { x: 1 }); }),
+    /Firestore 403 at :commit/,
+  );
+  assert.equal(runs, 1);
 });

@@ -1,12 +1,19 @@
-// Firestore over its REST API, with the service account's access (security rules don't apply, like the Admin SDK).
+// Firestore over its REST API. Signed in as the bank-sync Firebase user, security rules apply to every call;
+// with a service-account key they don't (like the Admin SDK).
 // Paths are slash-separated document paths relative to the database root, e.g. "users/u1/entries/plaid_x".
 import { toFields, fromFields, toValue, fieldPath } from './firestore-codec.js';
 
 const MAX_TX_ATTEMPTS = 5;
+// REST error statuses as gRPC codes, which batchWrite reports per write.
+const GRPC_CODES = {
+  INVALID_ARGUMENT: 3, NOT_FOUND: 5, ALREADY_EXISTS: 6, PERMISSION_DENIED: 7, FAILED_PRECONDITION: 9, ABORTED: 10,
+};
+const GRPC_UNKNOWN = 2;
 
 export class FirestoreError extends Error {
-  constructor(status, body) {
-    super(`Firestore ${status}: ${body?.error?.message || body?.error?.status || ''}`);
+  // `where` names the call (e.g. ":commit" or "/plaidItems/x") so the Worker log shows which one failed.
+  constructor(status, body, where = '') {
+    super(`Firestore ${status}${where ? ` at ${where}` : ''}: ${body?.error?.message || body?.error?.status || ''}`);
     this.status = status;
     this.code = body?.error?.status || null;
   }
@@ -25,7 +32,7 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new FirestoreError(res.status, json);
+    if (!res.ok) throw new FirestoreError(res.status, json, url.slice(base.length).split('?')[0]);
     return json;
   }
 
@@ -52,20 +59,23 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
     throw new TypeError(`unknown write ${JSON.stringify(op)}`);
   }
 
-  async function get(path, transaction) {
+  // The document's data and updateTime, or null data for a missing document.
+  async function read(path) {
     try {
-      const doc = await request(`${base}/${path}${transaction ? `?transaction=${encodeURIComponent(transaction)}` : ''}`);
-      return fromFields(doc.fields);
+      const doc = await request(`${base}/${path}`);
+      return { data: fromFields(doc.fields), updateTime: doc.updateTime };
     } catch (err) {
-      if (err.status === 404) return null;
+      if (err.status === 404) return { data: null, updateTime: null };
       throw err;
     }
   }
 
-  async function getAll(paths, transaction) {
+  const get = async (path) => (await read(path)).data;
+
+  async function getAll(paths) {
     const found = new Map();
     if (!paths.length) return found;
-    const rows = await request(`${base}:batchGet`, { documents: paths.map(fullName), ...(transaction ? { transaction } : {}) });
+    const rows = await request(`${base}:batchGet`, { documents: paths.map(fullName) });
     rows.filter((r) => r.found).forEach((r) => found.set(pathOf(r.found.name), fromFields(r.found.fields)));
     return found;
   }
@@ -80,45 +90,73 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
     return rows.filter((r) => r.document).map((r) => ({ id: r.document.name.split('/').pop(), data: fromFields(r.document.fields) }));
   }
 
-  // Independent writes (not atomic): each one reports its own gRPC status code, 0 meaning success.
-  async function batchWrite(ops) {
-    if (!ops.length) return [];
-    const { status = [] } = await request(`${base}:batchWrite`, { writes: ops.map(toWrite) });
-    return ops.map((_, i) => {
-      const code = status[i]?.code || 0;
-      return { ok: code === 0, code };
-    });
-  }
-
   const commit = (ops) => request(`${base}:commit`, { writes: ops.map(toWrite) });
 
-  // Contention aborts a transaction (HTTP 409) at a read or at the commit; either way the whole attempt reruns,
-  // marked as a retry of the previous one so Firestore gives it priority.
+  // Independent writes: each one reports its own gRPC status code, 0 meaning success. A Firebase user's token may
+  // not call :batchWrite, so they go in one :commit, and only if that fails (say, an entry to update was deleted
+  // meanwhile) each write is committed on its own to learn which ones succeed.
+  async function batchWrite(ops) {
+    if (!ops.length) return [];
+    try {
+      await commit(ops);
+      return ops.map(() => ({ ok: true, code: 0 }));
+    } catch (err) {
+      if (!(err instanceof FirestoreError)) throw err;
+    }
+    const results = [];
+    for (const op of ops) {
+      try {
+        await commit([op]);
+        results.push({ ok: true, code: 0 });
+      } catch (err) {
+        if (!(err instanceof FirestoreError)) throw err;
+        const code = GRPC_CODES[err.code] ?? GRPC_UNKNOWN;
+        results.push({ ok: false, code });
+      }
+    }
+    return results;
+  }
+
+  // Optimistic, like the Firebase client SDKs: the Worker signs in as a Firebase user, whose token may not call
+  // beginTransaction. Each write carries the updateTime its read saw (or "still missing"), so the commit fails if
+  // someone changed that document meanwhile, and then the whole attempt reruns on fresh reads.
   async function runTransaction(fn) {
-    let previous = null;
     for (let attempt = 1; ; attempt += 1) {
-      const { transaction } = await request(`${base}:beginTransaction`, previous ? { options: { readWrite: { retryTransaction: previous } } } : {});
+      const seen = new Map();
       const writes = [];
       const tx = {
-        get: (path) => get(path, transaction),
+        get: async (path) => {
+          const { data, updateTime } = await read(path);
+          seen.set(path, updateTime);
+          return data;
+        },
         set: (path, data) => writes.push({ set: path, data }),
         update: (path, data) => writes.push({ update: path, data, mustExist: true }),
         delete: (path) => writes.push({ delete: path }),
       };
+      const result = await fn(tx);
+      if (!writes.length) return result;
+      const conditioned = new Set();
+      const body = writes.map((op) => {
+        const write = toWrite(op);
+        const path = op.set || op.update || op.delete;
+        // Only the first write to a document is checked against the read: later ones see that write's own change.
+        if (seen.has(path) && !conditioned.has(path)) {
+          conditioned.add(path);
+          const updateTime = seen.get(path);
+          write.currentDocument = updateTime ? { updateTime } : { exists: false };
+        }
+        return write;
+      });
       try {
-        const result = await fn(tx);
-        await request(`${base}:commit`, { writes: writes.map(toWrite), transaction });
+        await request(`${base}:commit`, { writes: body });
         return result;
       } catch (err) {
-        const aborted = err instanceof FirestoreError && err.status === 409;
-        if (!aborted || attempt >= MAX_TX_ATTEMPTS) {
-          await request(`${base}:rollback`, { transaction }).catch(() => {});
-          throw err;
-        }
-        previous = transaction;
+        const changed = err instanceof FirestoreError && (err.status === 409 || err.code === 'FAILED_PRECONDITION');
+        if (!changed || attempt >= MAX_TX_ATTEMPTS) throw err;
       }
     }
   }
 
-  return { get: (path) => get(path), getAll: (paths) => getAll(paths), queryEqual, batchWrite, commit, runTransaction };
+  return { get, getAll, queryEqual, batchWrite, commit, runTransaction };
 }
