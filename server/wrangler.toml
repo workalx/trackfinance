@@ -11,7 +11,7 @@ binding = "SELF"
 service = "trackfinance-bank"
 
 [vars]
-PLAID_ENV = "sandbox"
+PLAID_ENV = "production"
 FIREBASE_PROJECT_ID = "trackfinance-505602"
 # Public web API key (same as in firebase-config.js), used to sign the bank-sync user in.
 FIREBASE_API_KEY = "AIzaSyDp8sqMaW7NwpMvIdEs1YcImIpBt6bRmmg"
