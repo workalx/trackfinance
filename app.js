@@ -36,10 +36,8 @@ function startDataSubscriptions() {
   const entriesQuery = query(collection(db, 'users', currentUser.uid, 'entries'), orderBy('createdAt'));
   entriesUnsub = onSnapshot(entriesQuery, (snapshot) => {
     entries = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-    entriesLoaded = true;
     render();
     renderSettingsFolders();
-    addDueRecurringPayments();
     if (!document.getElementById('reports-screen').hidden) renderReports();
   }, (err) => console.error('[entries] subscription failed:', err));
 
@@ -62,23 +60,19 @@ function startDataSubscriptions() {
       style: STYLES.includes(data.style) ? data.style : 'classic',
       photo: typeof data.photo === 'string' ? data.photo : '',
       currency: CURRENCIES.includes(data.currency) ? data.currency : DEFAULT_CURRENCY,
-      recurring: Array.isArray(data.recurring) ? data.recurring : [],
       budgets: data.budgets && typeof data.budgets === 'object' ? data.budgets : {},
       bankFolderRules: data.bankFolderRules && typeof data.bankFolderRules === 'object' ? data.bankFolderRules : {},
       onboardingDone: data.onboardingDone,
     };
-    profileLoaded = true;
     if (!allFolders().includes(selectedFolder)) selectedFolder = FIXED_FOLDERS[0];
     applyTranslations();
     applyTheme();
     renderAccount();
     refreshCurrencyPrefixes();
     renderSettingsFolders();
-    renderSettingsRecurring();
     renderFolderTabs();
     refreshAllStoreSelects();
     render();
-    addDueRecurringPayments();
     if (!document.getElementById('manage-stores-screen').hidden) renderManageStores();
     if (!document.getElementById('reports-screen').hidden) renderReports();
     // Only profiles created after onboarding shipped carry `false`; older accounts skip the tour.
@@ -94,8 +88,6 @@ function stopDataSubscriptions() {
   stopBankSubscriptions();
   finishOnboarding();
   entries = [];
-  entriesLoaded = false;
-  profileLoaded = false;
   profileData = { customFolders: [], storesByFolder: {}, removedDefaultStores: {}, language: visitorLanguage(), theme: 'light', style: 'classic' };
   selectedFolder = FIXED_FOLDERS[0];
   applyTranslations();
@@ -297,7 +289,6 @@ function applyTranslations() {
   updateDateFieldLabel();
   updateSidebarSelection();
   renderSettingsFolders();
-  renderSettingsRecurring();
   renderBanks();
   refreshCurrencyPrefixes();
   renderLandingDemo();
@@ -510,7 +501,6 @@ function setCurrency(currency) {
   refreshCurrencyPrefixes();
   updateSidebarSelection();
   render();
-  renderSettingsRecurring();
   renderSettingsBudgets();
   renderLandingDemo();
   if (!document.getElementById('reports-screen').hidden) renderReports();
@@ -935,7 +925,6 @@ async function renameFolder(folder) {
   if (!name || name === folder) return;
   const updates = {
     customFolders: profileData.customFolders.map((f) => (f === folder ? name : f)),
-    recurring: (profileData.recurring || []).map((r) => (r.folder === folder ? { ...r, folder: name } : r)),
     ...rekeyFolderSettings(folder, name),
   };
   profileData = { ...profileData, ...updates };
@@ -943,7 +932,6 @@ async function renameFolder(folder) {
   saveProfileFields(updates);
   renderFolderTabs();
   renderSettingsFolders();
-  renderSettingsRecurring();
   moveEntriesToFolder(folder, name).catch((err) => console.error('[folders] rename failed:', err));
 }
 
@@ -960,7 +948,6 @@ async function deleteFolder(folder) {
   if (!ok) return;
   const updates = {
     customFolders: profileData.customFolders.filter((f) => f !== folder),
-    recurring: (profileData.recurring || []).map((r) => (r.folder === folder ? { ...r, folder: target } : r)),
     ...rekeyFolderSettings(folder, null),
   };
   profileData = { ...profileData, ...updates };
@@ -970,169 +957,7 @@ async function deleteFolder(folder) {
   refreshAllStoreSelects();
   render();
   renderSettingsFolders();
-  renderSettingsRecurring();
   moveEntriesToFolder(folder, target).catch((err) => console.error('[folders] delete failed:', err));
-}
-
-// Recurring payments live in the profile as
-//   { id, store, amount, folder, day, note, startYM: 'YYYY-MM', lastCreated: 'YYYY-MM' | null }.
-// Each month's expense gets a fixed id (rec_<id>_<YYYY-MM>), so two devices adding it at once write the same entry,
-// and lastCreated moves forward, so an expense the user deleted is not added again.
-let entriesLoaded = false;
-let profileLoaded = false;
-const RECURRING_BACKFILL_MONTHS = 24;
-
-const ymKey = (year, month) => `${year}-${pad2(month)}`;
-
-function parseYM(key) {
-  const [year, month] = key.split('-').map(Number);
-  return { year, month };
-}
-
-function nextMonth({ year, month }) {
-  return month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
-}
-
-function addDueRecurringPayments() {
-  if (!currentUser || !entriesLoaded || !profileLoaded) return;
-  const list = profileData.recurring || [];
-  if (!list.length) return;
-  const today = todayDate();
-  const fallbackFolder = FIXED_FOLDERS[FIXED_FOLDERS.length - 1];
-  let changed = false;
-
-  const updated = list.map((item) => {
-    let cursor = item.lastCreated ? nextMonth(parseYM(item.lastCreated)) : parseYM(item.startYM);
-    let lastCreated = item.lastCreated;
-    for (let i = 0; i < RECURRING_BACKFILL_MONTHS; i += 1) {
-      const isPast = cursor.year < today.year || (cursor.year === today.year && cursor.month < today.month);
-      const isThisMonth = cursor.year === today.year && cursor.month === today.month;
-      if (!isPast && !isThisMonth) break;
-      const day = Math.min(item.day, daysInMonth(cursor.month, cursor.year));
-      if (isThisMonth && day > today.day) break;
-
-      const key = ymKey(cursor.year, cursor.month);
-      const id = `rec_${item.id}_${key}`;
-      if (!entries.some((e) => e.id === id)) {
-        setDoc(doc(db, 'users', currentUser.uid, 'entries', id), {
-          day, month: cursor.month, year: cursor.year,
-          store: item.store, amount: item.amount,
-          folder: allFolders().includes(item.folder) ? item.folder : fallbackFolder,
-          ...(item.note ? { note: item.note } : {}),
-          recurringId: item.id,
-          createdAt: serverTimestamp(),
-        }).catch((err) => console.error('[recurring] add failed:', err));
-      }
-      lastCreated = key;
-      cursor = nextMonth(cursor);
-    }
-    if (lastCreated === item.lastCreated) return item;
-    changed = true;
-    return { ...item, lastCreated };
-  });
-
-  if (!changed) return;
-  profileData = { ...profileData, recurring: updated };
-  saveProfileFields({ recurring: updated });
-}
-
-function recurringFields(item) {
-  const folder = item ? item.folder : FIXED_FOLDERS[1];
-  return [
-    { name: 'store', label: t('recurringNameLabel'), value: item ? item.store : '', placeholder: t('recurringNamePlaceholder'), suggestions: storesForFolder(folder), maxlength: 40 },
-    { name: 'amount', label: t('periodColAmount'), value: item ? item.amount.toFixed(2) : '', inputmode: 'decimal', prefix: currencySymbol(), placeholder: '0.00' },
-    { name: 'folder', label: t('entryFolderLabel'), type: 'select', value: folder, options: allFolders().map((f) => ({ value: f, label: folderLabel(f) })) },
-    { name: 'day', label: t('recurringDayLabel'), type: 'number', value: item ? String(item.day) : String(todayDate().day), inputmode: 'numeric', min: 1, max: 31 },
-    { name: 'note', label: t('entryNoteLabel'), value: item ? item.note || '' : '', placeholder: t('notePlaceholder'), maxlength: 200 },
-  ];
-}
-
-function validateRecurring(values) {
-  if (!values.store.trim()) return t('dialogNameRequired');
-  if (!(parseAmount(values.amount) > 0)) return t('entryAmountInvalid');
-  const day = Number(values.day);
-  if (!Number.isInteger(day) || day < 1 || day > 31) return t('recurringDayInvalid');
-  return '';
-}
-
-async function editRecurring(item) {
-  const result = await openDialog({
-    title: t(item ? 'recurringEditTitle' : 'recurringAddTitle'),
-    message: item ? t('recurringEditNote') : '',
-    fields: recurringFields(item),
-    confirmLabel: t(item ? 'dialogSave' : 'dialogAdd'),
-    cancelLabel: t('dialogCancel'),
-    onChange: (name, values, controls) => {
-      if (name === 'folder') setSuggestions(controls.store, storesForFolder(values.folder));
-    },
-    validate: validateRecurring,
-  });
-  if (!result) return;
-
-  const fields = {
-    store: result.store.trim(),
-    amount: parseAmount(result.amount),
-    folder: allFolders().includes(result.folder) ? result.folder : FIXED_FOLDERS[1],
-    day: Number(result.day),
-    note: result.note.trim(),
-  };
-  const today = todayDate();
-  const list = profileData.recurring || [];
-  const recurring = item
-    ? list.map((r) => (r.id === item.id ? { ...r, ...fields } : r))
-    : [...list, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...fields, startYM: ymKey(today.year, today.month), lastCreated: null }];
-  if (!storesForFolder(fields.folder).includes(fields.store)) addStoreToFolder(fields.folder, fields.store);
-  profileData = { ...profileData, recurring };
-  saveProfileFields({ recurring });
-  renderSettingsRecurring();
-  addDueRecurringPayments();
-}
-
-async function deleteRecurring(item) {
-  const ok = await askConfirm({
-    title: tf('recurringDeleteTitle', { name: item.store }),
-    message: t('recurringDeleteMessage'),
-    confirmLabel: t('deleteButton'),
-    danger: true,
-  });
-  if (!ok) return;
-  const recurring = (profileData.recurring || []).filter((r) => r.id !== item.id);
-  profileData = { ...profileData, recurring };
-  saveProfileFields({ recurring });
-  renderSettingsRecurring();
-}
-
-// Once a bank brings these payments in, keeping them would count them twice. Expenses already added stay.
-function turnOffRecurringPayments() {
-  profileData = { ...profileData, recurring: [] };
-  saveProfileFields({ recurring: [] });
-  renderSettingsRecurring();
-  renderBanks();
-}
-
-function renderSettingsRecurring() {
-  const list = document.getElementById('settings-recurring-list');
-  if (!list) return;
-  const items = [...(profileData.recurring || [])].sort((a, b) => a.day - b.day);
-  document.getElementById('settings-recurring-empty').hidden = items.length > 0;
-  list.hidden = items.length === 0;
-  list.innerHTML = '';
-  items.forEach((item) => {
-    const row = document.createElement('div');
-    row.className = 'settings-folder-row';
-    row.innerHTML = `
-      <span class="settings-recurring-icon" aria-hidden="true">${ICON_REPEAT}</span>
-      <div class="settings-folder-text">
-        <span class="settings-folder-name">${escapeHtml(item.store)}</span>
-        <span class="settings-folder-meta">${escapeHtml(tf('recurringMeta', { amount: formatAmount(item.amount), day: item.day, folder: folderLabel(item.folder) }))}</span>
-      </div>
-      <button type="button" class="icon-btn" data-recurring-action="edit" aria-label="${escapeHtml(t('editAria'))}" title="${escapeHtml(t('editAria'))}">${ICON_EDIT}</button>
-      <button type="button" class="icon-btn" data-recurring-action="delete" aria-label="${escapeHtml(t('deleteAria'))}" title="${escapeHtml(t('deleteAria'))}">${ICON_DELETE}</button>
-    `;
-    row.querySelector('[data-recurring-action="edit"]').addEventListener('click', () => editRecurring(item));
-    row.querySelector('[data-recurring-action="delete"]').addEventListener('click', () => deleteRecurring(item));
-    list.appendChild(row);
-  });
 }
 
 // Monthly spending limits per folder: { [folder]: amount }. No entry means no limit.
@@ -1381,7 +1206,7 @@ async function deleteAccount() {
     showToast(t('deleteAccountFailed'), 'over');
     return;
   }
-  // Stop listening first, so nothing (recurring payments included) writes again while the data is removed.
+  // Stop listening first, so nothing writes again while the data is removed.
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
@@ -1595,7 +1420,6 @@ function setupSidebar() {
   document.getElementById('settings-export-all').addEventListener('click', exportAllData);
   document.getElementById('settings-delete-account').addEventListener('click', deleteAccount);
   document.getElementById('settings-install-btn').addEventListener('click', installApp);
-  document.getElementById('settings-add-recurring').addEventListener('click', () => editRecurring(null));
 }
 
 function setLanguage(lang) {
@@ -2448,8 +2272,6 @@ document.addEventListener('DOMContentLoaded', () => {
     tf,
     showToast,
     askConfirm,
-    getProfile: () => profileData,
     locale: () => NUMBER_LOCALES[profileData.language] || 'en-US',
-    onRecurringOff: turnOffRecurringPayments,
   }));
 });

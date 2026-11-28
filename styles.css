@@ -2937,18 +2937,6 @@ main { padding: 1rem; }
 
 .settings-action.bank-reconnect { min-height: 2.25rem; padding: 0 0.75rem; font-size: 0.875rem; }
 
-.bank-recurring-note {
-  display: grid;
-  gap: 0.5rem;
-  justify-items: start;
-  margin: 0 0 1rem;
-  padding: 0.75rem 0.875rem;
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-}
-
-.bank-recurring-note p { margin: 0; font-size: 0.875rem; }
-
 .entry-currency {
   flex: none;
   align-self: center;

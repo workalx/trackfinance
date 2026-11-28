@@ -96,16 +96,6 @@ async function withBusy(fn) {
   }
 }
 
-async function offerRecurringOff() {
-  if (!(deps.getProfile().recurring || []).length) return;
-  const ok = await deps.askConfirm({
-    title: t('bankRecurringWarnTitle'),
-    message: t('bankRecurringWarnMessage'),
-    confirmLabel: t('bankRecurringTurnOff'),
-  });
-  if (ok) deps.onRecurringOff();
-}
-
 function connectBank() {
   return withBusy(async () => {
     const [{ linkToken }] = await Promise.all([call('createLinkToken'), loadPlaidLink()]);
@@ -123,7 +113,6 @@ function connectBank() {
       return;
     }
     deps.showToast(deps.tf('bankConnected', { name: institutionName }));
-    await offerRecurringOff();
   });
 }
 
@@ -183,7 +172,6 @@ export function renderBanks() {
   if (!list || !deps) return;
   const sorted = [...connections].sort((a, b) => (a.institutionName || '').localeCompare(b.institutionName || ''));
   document.getElementById('settings-banks-empty').hidden = sorted.length > 0;
-  document.getElementById('settings-banks-recurring').hidden = !(sorted.length && (deps.getProfile().recurring || []).length);
   document.getElementById('settings-connect-bank').disabled = busy;
   list.hidden = sorted.length === 0;
   list.innerHTML = '';
@@ -216,10 +204,9 @@ export function renderBanks() {
   });
 }
 
-// deps: { t, tf, showToast, askConfirm, getProfile, locale, onRecurringOff } from app.js.
+// deps: { t, tf, showToast, askConfirm, locale } from app.js.
 export function setupBanks(appDeps) {
   deps = appDeps;
   document.getElementById('settings-connect-bank').addEventListener('click', connectBank);
-  document.getElementById('settings-banks-recurring-off').addEventListener('click', () => deps.onRecurringOff());
   renderBanks();
 }
