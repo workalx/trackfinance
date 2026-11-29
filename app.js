@@ -31,6 +31,7 @@ function showApp() {
   document.querySelector('main').hidden = false;
   document.querySelector('.tab-bar').hidden = false;
   document.getElementById('sign-out-btn').hidden = false;
+  updateAppChrome();
 }
 
 function startDataSubscriptions() {
@@ -307,7 +308,114 @@ function applyTheme() {
   document.documentElement.dataset.style = profileData.style || 'classic';
   updateSidebarSelection();
   refreshLandingMotion();
+  updateAppChrome();
 }
+
+// The tab icon, the home-screen icon and the browser's title bar follow the chosen style and theme:
+// the icon is the receipt mark on the style's accent, the bar takes the colour of whatever sits at the top.
+const ICON_GLYPH = '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>';
+let appIconColors = '';
+let colorProbeCtx = null;
+
+// Any CSS colour (including color-mix and var()) as #rrggbb, which every browser accepts for theme-color.
+function cssColorToHex(color) {
+  if (!colorProbeCtx) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    colorProbeCtx = canvas.getContext('2d', { willReadFrequently: true });
+  }
+  colorProbeCtx.clearRect(0, 0, 1, 1);
+  colorProbeCtx.fillStyle = '#000';
+  colorProbeCtx.fillStyle = color;
+  colorProbeCtx.fillRect(0, 0, 1, 1);
+  const [r, g, b] = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Resolves a token as seen by `el` (the home page re-points the app's tokens at its night stage).
+function tokenColor(el, token) {
+  const probe = document.createElement('span');
+  probe.style.cssText = `position:absolute;visibility:hidden;color:var(${token})`;
+  el.appendChild(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return cssColorToHex(color);
+}
+
+function appIconSvg(fill, ink, { rounded, inset }) {
+  const scale = (32 - inset * 2) / 24;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">`
+    + `<rect width="32" height="32"${rounded ? ' rx="7"' : ''} fill="${fill}"/>`
+    + `<g transform="translate(${inset} ${inset}) scale(${scale})" fill="none" stroke="${ink}" stroke-width="2.3" `
+    + `stroke-linecap="round" stroke-linejoin="round">${ICON_GLYPH}</g></svg>`;
+}
+
+function svgToPng(svg, size) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      canvas.getContext('2d').drawImage(img, 0, 0, size, size);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = reject;
+    img.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  });
+}
+
+function setHeadLink(rel, href, attrs = {}) {
+  let link = document.head.querySelector(`link[rel="${rel}"][data-themed]`);
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = rel;
+    link.dataset.themed = '';
+    document.head.appendChild(link);
+  }
+  Object.entries(attrs).forEach(([k, v]) => link.setAttribute(k, v));
+  link.href = href;
+}
+
+function topBarColor() {
+  const landing = document.getElementById('landing-screen');
+  if (landing && !landing.hidden) return tokenColor(landing, '--stage');
+  const header = document.getElementById('app-header');
+  if (header && !header.hidden && getComputedStyle(header).backgroundColor !== 'rgba(0, 0, 0, 0)') {
+    return tokenColor(header, '--surface');
+  }
+  return tokenColor(document.body, '--bg');
+}
+
+function updateAppChrome() {
+  if (!document.body) return;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', topBarColor());
+
+  const accent = tokenColor(document.body, '--accent');
+  const ink = tokenColor(document.body, '--accent-ink');
+  const colors = `${accent}|${ink}`;
+  if (colors === appIconColors) return;
+  appIconColors = colors;
+
+  // One themed icon replaces the static purple ones; it starts as SVG and becomes a PNG for browsers without SVG favicons.
+  document.head.querySelectorAll('link[rel="icon"]:not([data-themed])').forEach((l) => l.remove());
+  const tabSvg = appIconSvg(accent, ink, { rounded: true, inset: 4.48 });
+  setHeadLink('icon', `data:image/svg+xml,${encodeURIComponent(tabSvg)}`, { type: 'image/svg+xml' });
+  svgToPng(tabSvg, 64).then((png) => {
+    if (appIconColors === colors) setHeadLink('icon', png, { type: 'image/png' });
+  }).catch(() => {});
+
+  // iOS rounds the home-screen icon itself, so this one is a full square with a smaller mark.
+  document.head.querySelectorAll('link[rel="apple-touch-icon"]:not([data-themed])').forEach((l) => l.remove());
+  svgToPng(appIconSvg(accent, ink, { rounded: false, inset: 8 }), 180).then((png) => {
+    if (appIconColors === colors) setHeadLink('apple-touch-icon', png);
+  }).catch(() => {});
+}
+
+// The mobile header is a solid bar and the desktop one is transparent, so the title bar colour depends on width.
+window.addEventListener('resize', () => {
+  clearTimeout(updateAppChrome.timer);
+  updateAppChrome.timer = setTimeout(updateAppChrome, 150);
+});
 
 // Signed-out visitors have no profile yet: use the language they picked on the home page, else the browser's.
 // What a signed-out visitor sees: the home page always opens in English in the Graphite style.
@@ -321,6 +429,7 @@ function showLanding() {
   const alreadyShown = !landing.hidden && isLandingMotionRunning();
   landing.hidden = false;
   updateLandingMode();
+  updateAppChrome();
   // The page is open from the first paint; the auth check that follows must not restart its intro.
   if (alreadyShown) return;
   landing.scrollTop = 0;
@@ -330,6 +439,7 @@ function showLanding() {
 function hideLanding() {
   stopLandingMotion();
   document.getElementById('landing-screen').hidden = true;
+  updateAppChrome();
 }
 
 // Signed-in users reach the home page from the sidebar, so its buttons lead back into the app.
