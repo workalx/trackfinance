@@ -107,3 +107,26 @@ test('if saving a new connection fails, the bank access Plaid just granted is re
   await assert.rejects(handlers.exchangePublicToken('u1', { publicToken: 'pt', connectedOn: '2026-11-04', institutionId: 'ins_td' }, ctx), /INVALID_EMAIL/);
   assert.deepEqual(ctx.plaid.calls.at(-1), { endpoint: '/item/remove', body: { access_token: 'access-new' } });
 });
+
+const emptySync = () => ({ added: [], modified: [], removed: [], next_cursor: 'c1', has_more: false });
+
+test('Sync now asks Plaid to check the bank before syncing', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1') }, {
+    '/transactions/refresh': () => ({}),
+    '/transactions/sync': emptySync,
+  });
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1' }, ctx), { ok: true });
+  assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/refresh', '/transactions/sync']);
+  assert.deepEqual(ctx.plaid.calls[0].body, { access_token: 'access-u1' });
+});
+
+test('Sync now still syncs when Plaid refuses the refresh', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1') }, {
+    '/transactions/refresh': 'PRODUCTS_NOT_SUPPORTED',
+    '/transactions/sync': emptySync,
+  });
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1' }, ctx), { ok: true });
+  assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/refresh', '/transactions/sync']);
+  assert.equal(ctx.db.docs.get('plaidItems/i1').cursor, 'c1');
+});

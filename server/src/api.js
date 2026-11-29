@@ -131,7 +131,14 @@ export const handlers = {
   },
 
   async syncBank(uid, data, ctx) {
-    await ownedItem(uid, data?.itemId, ctx);
+    const item = await ownedItem(uid, data?.itemId, ctx);
+    // Asks Plaid to check the bank now rather than on its own schedule; whatever it finds arrives as a
+    // SYNC_UPDATES_AVAILABLE webhook. A paid add-on in Production: when it's refused, the sync below still runs.
+    try {
+      await ctx.plaid('/transactions/refresh', { access_token: await accessToken(item, ctx) });
+    } catch (err) {
+      console.warn('[syncBank] refresh refused', { itemId: data.itemId, code: plaidErrorCode(err), message: err.message });
+    }
     await runSync(data.itemId, ctx);
     return { ok: true };
   },
