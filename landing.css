@@ -1,6 +1,7 @@
-/* Home page only. Loaded after styles.css and themes.css; every rule here targets classes that exist
-   only inside #landing-screen, so the app itself is untouched.
-   The hero and the closing block are a dark "stage" in every theme: a receipt under a lamp.
+/* Home page only. Loaded after styles.css and themes.css; every rule here targets #landing-screen or
+   classes that exist only inside it, so the app itself is untouched.
+   The whole page is a night "stage" in every theme, lit by a lamp; what it sells is printed on paper:
+   the endless receipt in the hero, a till tape, each feature on its own slip, and a closing ticket.
    The stage takes its hue from the chosen style's accent, so each style gets its own night. */
 
 #landing-screen {
@@ -15,6 +16,45 @@
   --thermal: #2b2833;
   --lamp: #ffd8a1;
   --landing-display: var(--font);
+
+  /* The app's own tokens, re-pointed at the stage for everything on this page */
+  --bg: var(--stage);
+  --surface: color-mix(in oklab, var(--stage-text) 6%, var(--stage));
+  --surface-2: color-mix(in oklab, var(--stage-text) 10%, var(--stage));
+  --text: var(--stage-text);
+  --text-muted: var(--stage-muted);
+  --line: var(--stage-line);
+  --line-strong: color-mix(in oklab, var(--stage-text) 30%, transparent);
+  --accent-soft: color-mix(in oklab, var(--stage-text) 14%, transparent);
+  background: var(--stage);
+  color: var(--stage-text);
+}
+
+/* Anything printed on paper: thermal ink on warm paper, whatever the theme */
+.landing-paper-tokens,
+.hpanel,
+.landing-marquee,
+.landing-final {
+  --bg: var(--paper);
+  --surface: #fffdf8;
+  --surface-2: #efe9dc;
+  --text: var(--thermal);
+  --text-muted: #6f6858;
+  --line: #ddd4c2;
+  --line-strong: #c4b8a0;
+  --accent-soft: color-mix(in oklab, var(--accent) 14%, var(--paper));
+  color: var(--thermal);
+}
+
+/* A film grain over the whole page, fixed so it never scrolls */
+#landing-screen::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  opacity: 0.045;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 /* The classic look gets a wide display face for its headlines; other styles keep their own font. */
@@ -72,7 +112,6 @@
   margin: -4.5rem 0 0;
   padding: 0 1.25rem 3rem;
   overflow: clip;
-  border-radius: 0 0 2rem 2rem;
   background: var(--stage);
   color: var(--stage-text);
 }
@@ -225,15 +264,13 @@
 }
 
 /* On the stage the main button is a strip of the same paper */
-.landing-hero .landing-cta-main,
-.landing-final .landing-cta-main {
+.landing-hero .landing-cta-main {
   background: var(--paper);
   color: var(--thermal);
   box-shadow: 0 18px 40px -16px color-mix(in oklab, var(--lamp) 55%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.4) inset;
 }
 
-.landing-hero .landing-cta-main:hover,
-.landing-final .landing-cta-main:hover { background: #ffffff; }
+.landing-hero .landing-cta-main:hover { background: #ffffff; }
 
 .landing-hero .landing-cta:focus-visible,
 .landing-final .landing-cta:focus-visible,
@@ -308,7 +345,6 @@
     min-height: max(100svh, 46rem);
     margin-top: -4.75rem;
     padding: 7rem max(1.5rem, calc((100vw - 1160px) / 2 + 1.5rem)) 5rem;
-    border-radius: 0 0 2.75rem 2.75rem;
   }
 
   .landing-stage {
@@ -348,7 +384,7 @@
   .landing-month {
     top: auto;
     right: max(1.5rem, calc((100vw - 1160px) / 2 + 1.5rem));
-    bottom: 3.5rem;
+    bottom: 6.5rem;        /* clear of the till tape that crosses the bottom of the hero */
     padding: 1.125rem 1.5rem 1.25rem;
   }
 
@@ -428,25 +464,281 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Closing block: back on the stage, under the same lamp ---------- */
 
-.landing-final {
+/* ---------- Torn paper: a sawtooth along the top and bottom edges ---------- */
+
+.hpanel::before,
+.landing-marquee::before {
+  --zz: 9px;
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background:
-    radial-gradient(ellipse 50% 80% at 85% 0%, color-mix(in oklab, var(--lamp) 18%, transparent), transparent 70%),
-    radial-gradient(ellipse 60% 70% at 15% 110%, color-mix(in oklab, var(--accent) 40%, transparent), transparent 70%),
-    var(--stage);
-  color: var(--stage-text);
+    radial-gradient(90% 70% at 25% 0%, #fffef9, transparent 65%),
+    var(--paper);
+  -webkit-mask:
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / calc(2 * var(--zz)) var(--zz) repeat-x,
+    linear-gradient(#000 0 0) center / 100% calc(100% - 2 * var(--zz) + 2px) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--zz)) var(--zz) repeat-x;
+  mask:
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / calc(2 * var(--zz)) var(--zz) repeat-x,
+    linear-gradient(#000 0 0) center / 100% calc(100% - 2 * var(--zz) + 2px) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--zz)) var(--zz) repeat-x;
 }
 
-.landing-final::before {
-  background: repeating-linear-gradient(to bottom, transparent 0 31px, var(--stage-line) 31px 32px);
+/* ---------- Till tape: a band of paper across the page, its speed follows the scroll ---------- */
+
+.landing-marquee {
+  position: relative;
+  isolation: isolate;
+  z-index: 3;
+  margin: -2.5rem -3% 0;
+  padding: 1.375rem 0;
+  overflow: clip;
+  rotate: -2.5deg;
+  filter: drop-shadow(0 26px 30px rgba(0, 0, 0, 0.5));
 }
 
-.landing-final-title {
+.landing-marquee-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+}
+
+.mq-item {
+  padding: 0 1.75rem;
   font-family: var(--landing-display);
+  font-size: clamp(1.75rem, 5vw, 3.75rem);
   font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.mq-item.amount {
+  font-family: var(--font-receipt);
+  font-weight: 700;
+  letter-spacing: -0.06em;
+  color: color-mix(in oklab, var(--accent) 80%, var(--thermal));
+}
+
+.mq-sep {
+  flex: none;
+  width: clamp(1.25rem, 2.6vw, 2rem);
+  height: clamp(1.25rem, 2.6vw, 2rem);
+  color: color-mix(in oklab, var(--accent) 80%, var(--thermal));
+}
+
+/* ---------- Sections on the stage ---------- */
+
+.landing-section-head h2 {
+  font-family: var(--landing-display);
+  font-size: clamp(2.25rem, 6.2vw, 4.75rem);
+  font-weight: 600;
+  line-height: 1;
   letter-spacing: -0.05em;
 }
 
-.landing-final-row p { color: var(--stage-muted); }
+.landing-section-head p {
+  color: var(--stage-muted);
+  font-size: 1.125rem;
+}
 
+.landing-hscroll {
+  position: relative;
+  padding-top: 6rem;
+  background: radial-gradient(60% 50% at 70% 30%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 70%);
+}
+
+/* ---------- Feature slips: each one printed on its own piece of receipt paper ---------- */
+
+.hpanel {
+  position: relative;
+  isolation: isolate;
+  padding-top: 2.25rem;
+  padding-bottom: 2.25rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  /* A plain box shadow: a drop-shadow filter would be redrawn on every frame while the slips move */
+  box-shadow: 0 34px 50px -18px rgba(0, 0, 0, 0.6);
+}
+
+.hpanel:nth-child(odd) { rotate: -1.2deg; }
+.hpanel:nth-child(even) { rotate: 1deg; }
+
+.hpanel h3 {
+  font-family: var(--landing-display);
+  font-size: clamp(1.625rem, 2.8vw, 2.375rem);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+}
+
+.hpanel p { color: var(--text-muted); }
+
+/* A dashed tear line under each slip's heading, like the rule on a till receipt */
+.hpanel-copy {
+  padding-bottom: 1.5rem;
+  border-bottom: 1.5px dashed var(--line-strong);
+}
+
+/* The slips that used to be coloured are paper too; the accent marks the data instead */
+.hpanel-reports,
+.hpanel-sync {
+  background: transparent;
+  color: var(--thermal);
+}
+
+.hpanel-reports p,
+.hpanel-sync p { color: var(--text-muted); }
+
+.hpanel-reports .bento-report {
+  border: 1.5px dashed var(--line-strong);
+  background: transparent;
+}
+
+.hpanel .bento-bar { background: var(--surface-2); }
+.hpanel .bento-bar span { background: var(--accent); }
+
+.hpanel .bento-chip { background: var(--surface); }
+.hpanel .bento-chip.folder { background: var(--surface-2); }
+.hpanel .bento-chip.selected { background: var(--accent); color: var(--accent-ink); }
+
+.hpanel-sync .sync-scene { color: var(--thermal); }
+
+/* ---------- Steps: paper discs on a perforated line that tears as you scroll ---------- */
+
+.landing-steps-line {
+  background: repeating-linear-gradient(to bottom, var(--line-strong) 0 6px, transparent 6px 12px);
+}
+
+.landing-steps-line-fill {
+  background: var(--paper);
+  box-shadow: 0 0 18px color-mix(in oklab, var(--lamp) 60%, transparent);
+}
+
+.landing-steps li::before {
+  border: none;
+  background: var(--paper);
+  color: var(--thermal);
+  font-family: var(--landing-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  box-shadow: 0 0 0 6px var(--stage), 0 12px 30px -8px color-mix(in oklab, var(--lamp) 55%, transparent);
+}
+
+.landing-steps h3 {
+  font-family: var(--landing-display);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.landing-steps p { color: var(--stage-muted); }
+
+@media (min-width: 640px) {
+  .landing-steps-line {
+    background: repeating-linear-gradient(to right, var(--line-strong) 0 6px, transparent 6px 12px);
+  }
+}
+
+/* ---------- Closing ticket: one last slip of paper, stamped ---------- */
+
+.landing-final {
+  --zz: 12px;
+  isolation: isolate;
+  border-radius: 0;
+  background:
+    radial-gradient(70% 90% at 85% 0%, #fffef9, transparent 70%),
+    var(--paper);
+  color: var(--thermal);
+  -webkit-mask:
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / calc(2 * var(--zz)) var(--zz) repeat-x,
+    linear-gradient(#000 0 0) center / 100% calc(100% - 2 * var(--zz) + 2px) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--zz)) var(--zz) repeat-x;
+  mask:
+    conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / calc(2 * var(--zz)) var(--zz) repeat-x,
+    linear-gradient(#000 0 0) center / 100% calc(100% - 2 * var(--zz) + 2px) no-repeat,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(2 * var(--zz)) var(--zz) repeat-x;
+}
+
+/* The ruled lines of a receipt, fading out to the left */
+.landing-final::before {
+  background: repeating-linear-gradient(to bottom, transparent 0 31px, color-mix(in oklab, var(--thermal) 9%, transparent) 31px 32px);
+}
+
+.landing-final-title {
+  color: var(--thermal);
+  font-family: var(--landing-display);
+  font-weight: 600;
+  letter-spacing: -0.055em;
+}
+
+.landing-final-row p { color: var(--text-muted); }
+
+.landing-final .landing-cta-main {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 16px 34px -14px color-mix(in oklab, var(--accent) 80%, transparent);
+}
+
+.landing-final .landing-cta-main:hover { background: var(--accent-hover); }
+
+.landing-final .landing-cta:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* A rubber stamp across the ticket's corner */
+.landing-stamp {
+  position: absolute;
+  top: 1.75rem;
+  right: 1.5rem;
+  z-index: 1;
+  max-width: 11rem;
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border: 3px solid currentColor;
+  border-radius: 0.625rem;
+  color: color-mix(in oklab, var(--accent) 85%, var(--thermal));
+  font-family: var(--landing-display);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  rotate: -9deg;
+  opacity: 0.85;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+@media (max-width: 639px) {
+  .landing-stamp { position: static; display: inline-block; margin: 0 0 1.25rem; }
+}
+
+@media (min-width: 960px) {
+  .landing-stamp { top: 2.5rem; right: 3rem; max-width: 13rem; font-size: 1rem; }
+}
+
+/* ---------- Footer on the stage ---------- */
+
+.landing-footer { border-top-color: var(--stage-line); }
+.landing-footer a { color: var(--stage-mark); }
+.landing-brand-small { color: var(--stage-text); }
+
+/* Wide screens: the pinned track has to fit under the heading in one screen */
+@media (min-width: 960px) {
+  .landing-hscroll { padding-top: 4rem; }
+  .landing-hscroll .landing-section-head { margin-bottom: 2rem; }
+  .landing-hscroll .landing-section-head > * { max-width: none; }
+  .landing-hscroll .landing-section-head h2 { margin-bottom: 0.5rem; font-size: clamp(2.5rem, 4.2vw, 3.75rem); }
+  .landing-hscroll-track { padding-top: 0.75rem; padding-bottom: 2.5rem; }
+  .hpanel { min-height: min(calc(100svh - 17rem), 520px); gap: 1.5rem; padding: 2rem 2.25rem; will-change: transform; }
+  .landing-hscroll-track { will-change: transform; }
+  .hpanel h3 { margin-bottom: 0.5rem; }
+  .hpanel p { max-width: 34rem; }
+  .hpanel-copy { padding-bottom: 1.125rem; }
+}

@@ -84,12 +84,30 @@ export function playLandingMotion({ formatAmount }) {
     });
     gsap.to('.landing-stage', { yPercent: 12, ease: 'none', scrollTrigger: { ...heroScroll } });
 
-    // Section headings slide in as they arrive.
+    // Till tape: an endless band; scrolling fast spins it up, and it straightens as it crosses the screen.
+    const tape = gsap.to('#landing-marquee', { xPercent: -50, duration: 42, ease: 'none', repeat: -1 });
+    ScrollTrigger.create({
+      trigger: '.landing-marquee',
+      start: 'top bottom',
+      end: 'bottom top',
+      onUpdate: (self) => {
+        const boost = 1 + Math.min(Math.abs(self.getVelocity()) / 250, 9);
+        gsap.to(tape, { timeScale: boost * (self.direction < 0 ? -1 : 1), duration: 0.2, overwrite: true });
+        gsap.to(tape, { timeScale: 1, duration: 1.4, delay: 0.25, ease: 'power2.out' });
+      },
+    });
+    gsap.fromTo('.landing-marquee', { rotate: -6 }, {
+      rotate: 1, ease: 'none',
+      scrollTrigger: { trigger: '.landing-marquee', start: 'top bottom', end: 'bottom top', scrub: true },
+    });
+
+    // Section headings: the same rising words as the hero, then their line underneath.
     gsap.utils.toArray('.landing-section-head').forEach((head) => {
-      gsap.from(head.children, {
-        y: 46, autoAlpha: 0, duration: 1.1, stagger: 0.1, ease: 'expo.out',
-        scrollTrigger: { trigger: head, start: 'top 85%' },
-      });
+      const h2 = head.querySelector('h2');
+      splitWords(h2);
+      gsap.timeline({ scrollTrigger: { trigger: head, start: 'top 82%' }, defaults: { ease: 'expo.out' } })
+        .from(h2.querySelectorAll('.title-word-inner'), { yPercent: 115, rotate: 4, duration: 1.1, stagger: 0.06 })
+        .from(head.querySelectorAll('p'), { y: 24, autoAlpha: 0, duration: 0.9 }, 0.35);
     });
 
     // Report bars grow once the features come into view.
@@ -119,7 +137,11 @@ export function playLandingMotion({ formatAmount }) {
           start: () => `top ${navHeight()}px`,
           end: () => `+=${distance()}`,
           pin: true,
-          scrub: 0.8,
+          // The page scrolls inside #landing-screen, so ScrollTrigger would pin with a transform it corrects
+          // a frame after the browser has scrolled: that is the shake. The scroller is a fixed, untransformed
+          // layer over the viewport, so a fixed pin is exact and costs nothing while scrolling.
+          pinType: 'fixed',
+          scrub: 1.2,           // the track glides after the wheel instead of stepping with it
           invalidateOnRefresh: true,
           anticipatePin: 1,
         },
@@ -128,10 +150,17 @@ export function playLandingMotion({ formatAmount }) {
       const revealTrigger = (panel) => (panel.offsetLeft < viewport.clientWidth * 0.85
         ? { trigger: '.landing-hscroll', start: 'top 55%' }
         : { trigger: panel, containerAnimation: slide, start: 'left 85%' });
+      // Each slip swings a little as it travels across, like paper on a moving tape.
+      gsap.utils.toArray('.hpanel').forEach((panel, i) => {
+        gsap.fromTo(panel, { rotation: i % 2 ? 2.5 : -2.5 }, {
+          rotation: i % 2 ? -1.5 : 1.5, ease: 'sine.inOut',
+          scrollTrigger: { trigger: panel, containerAnimation: slide, start: 'left right', end: 'right left', scrub: 0.8 },
+        });
+      });
       gsap.utils.toArray('.hpanel').forEach((panel, i) => {
         if (i === 0) return;
         gsap.from(panel.querySelector('.hpanel-copy'), {
-          x: 80, autoAlpha: 0, duration: 1, ease: 'expo.out', scrollTrigger: revealTrigger(panel),
+          x: 40, autoAlpha: 0, duration: 1.3, ease: 'power3.out', scrollTrigger: revealTrigger(panel),
         });
       });
       const folders = scroller.querySelector('.hpanel-folders');
@@ -148,10 +177,10 @@ export function playLandingMotion({ formatAmount }) {
 
     // Phones and tablets: panels simply rise in one after another.
     mm.add('(max-width: 959px)', () => {
-      gsap.utils.toArray('.hpanel').forEach((panel) => {
+      gsap.utils.toArray('.hpanel').forEach((panel, i) => {
         gsap.from(panel, {
-          y: 70, autoAlpha: 0, duration: 1.1, ease: 'expo.out',
-          scrollTrigger: { trigger: panel, start: 'top 88%' },
+          y: 90, rotation: i % 2 ? 5 : -5, autoAlpha: 0, duration: 1.2, ease: 'expo.out',
+          scrollTrigger: { trigger: panel, start: 'top 90%' },
         });
       });
       gsap.from('.bento-chip', {
@@ -184,14 +213,19 @@ export function playLandingMotion({ formatAmount }) {
       .to(chip, { y: 46, duration: 0.7, ease: 'power2.in' }, 'hop+=0.7')
       .to(chip, { scale: 0.7, autoAlpha: 0, duration: 0.35 });
 
-    // Closing block opens up like a widening frame while its headline grows.
-    gsap.fromTo('.landing-final', { clipPath: 'inset(10% 7% round 48px)' }, {
-      clipPath: 'inset(0% 0% round 0px)', ease: 'none',
-      scrollTrigger: { trigger: '.landing-final', start: 'top bottom', end: 'top 45%', scrub: 0.6 },
+    // Closing ticket: it prints out from the top as it scrolls in, then the stamp comes down on it.
+    gsap.fromTo('.landing-final', { clipPath: 'inset(0% 0% 100% 0%)' }, {
+      clipPath: 'inset(0% 0% 0% 0%)', ease: 'none',
+      scrollTrigger: { trigger: '.landing-final', start: 'top 95%', end: 'top 55%', scrub: 0.6 },
     });
     gsap.from('.landing-final-title', {
-      scale: 0.8, yPercent: 18, ease: 'none',
+      scale: 0.86, yPercent: 14, ease: 'none',
       scrollTrigger: { trigger: '.landing-final', start: 'top bottom', end: 'center 55%', scrub: 0.6 },
+    });
+    gsap.from('.landing-stamp', {
+      scale: 2.4, rotation: -24, autoAlpha: 0, duration: 0.45, ease: 'power4.in',
+      // Late in the print, but early enough to fire even when the ticket is the last thing on the page.
+      scrollTrigger: { trigger: '.landing-final', start: 'top 58%' },
     });
   }, scroller);
 
@@ -200,9 +234,10 @@ export function playLandingMotion({ formatAmount }) {
 
 // Layout changed (style, language, fonts): recompute scroll positions on the next frame.
 export function refreshLandingMotion() {
-  // A language switch replaces the split headline with plain text: drop the label that still holds the old words.
-  const title = document.querySelector('.landing-title');
-  if (title && !title.querySelector('.title-word')) title.removeAttribute('aria-label');
+  // A language switch replaces split headlines with plain text: drop the labels that still hold the old words.
+  document.querySelectorAll('#landing-screen [aria-label]').forEach((el) => {
+    if (el.matches('.landing-title, .landing-section-head h2') && !el.querySelector('.title-word')) el.removeAttribute('aria-label');
+  });
   if (!ctx || !window.ScrollTrigger) return;
   cancelAnimationFrame(refreshFrame);
   refreshFrame = requestAnimationFrame(() => window.ScrollTrigger.refresh());

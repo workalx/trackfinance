@@ -7,7 +7,7 @@ import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=3';
-import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=3';
+import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
 import { setReceiptLines } from './landing-hero.js?v=1';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
 import {
@@ -89,7 +89,7 @@ function stopDataSubscriptions() {
   stopBankSubscriptions();
   finishOnboarding();
   entries = [];
-  profileData = { customFolders: [], storesByFolder: {}, removedDefaultStores: {}, language: visitorLanguage(), theme: 'light', style: 'classic' };
+  profileData = visitorProfile();
   selectedFolder = FIXED_FOLDERS[0];
   applyTranslations();
   applyTheme();
@@ -310,15 +310,10 @@ function applyTheme() {
 }
 
 // Signed-out visitors have no profile yet: use the language they picked on the home page, else the browser's.
-const VISITOR_LANG_KEY = 'trackfinance.visitorLanguage';
-
-function visitorLanguage() {
-  try {
-    const saved = localStorage.getItem(VISITOR_LANG_KEY);
-    if (translations[saved]) return saved;
-  } catch (err) { /* storage blocked: fall back to the browser language */ }
-  const browserLang = (navigator.language || '').slice(0, 2).toLowerCase();
-  return translations[browserLang] ? browserLang : 'en';
+// What a signed-out visitor sees: the home page always opens in English in the Graphite style.
+// The language and style buttons on the page still switch it for the rest of the visit.
+function visitorProfile() {
+  return { customFolders: [], storesByFolder: {}, removedDefaultStores: {}, language: 'en', theme: 'light', style: 'graphite' };
 }
 
 function showLanding() {
@@ -403,12 +398,19 @@ function renderLandingDemo() {
         <span class="bank-row-amount">${formatAmount(amount)}</span>
       </div>`).join('')}`;
 
+  // Till tape: purchases and what the app promises, each set doubled so the loop is seamless.
+  const tapeMark = '<svg class="mq-sep" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M9 8h6M9 12h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+  const tape = [['Costco', 86.4, 'landingFactFree'], ['Walmart', 23.15, 'landingFactOffline'], ['Freshco', 41.8, 'landingFactSync']]
+    .map(([store, amount, key]) => `<span class="mq-item">${store}</span><span class="mq-item amount">${formatAmount(amount)}</span>${tapeMark}<span class="mq-item">${escapeHtml(t(key))}</span>${tapeMark}`)
+    .join('');
+  document.getElementById('landing-marquee').innerHTML = tape + tape;
+
   document.getElementById('landing-demo-total').textContent = formatAmount(grandTotal);
   document.getElementById('landing-demo-total').dataset.value = String(grandTotal);
   refreshLandingMotion();
 }
 
-let profileData = { customFolders: [], storesByFolder: {}, removedDefaultStores: {}, language: visitorLanguage(), theme: 'light', style: 'classic' };
+let profileData = visitorProfile();
 let profileUnsub = null;
 
 function allFolders() {
@@ -1383,11 +1385,7 @@ function setupSidebar() {
   });
 
   document.querySelectorAll('.landing-lang-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setLanguage(btn.dataset.lang);
-      if (currentUser) return;
-      try { localStorage.setItem(VISITOR_LANG_KEY, btn.dataset.lang); } catch (err) { /* storage blocked: choice lasts for this visit */ }
-    });
+    btn.addEventListener('click', () => setLanguage(btn.dataset.lang));
   });
 
   document.querySelectorAll('.sidebar-option-btn[data-theme-choice]').forEach((btn) => {
