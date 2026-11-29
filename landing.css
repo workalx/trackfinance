@@ -1,0 +1,452 @@
+/* Home page only. Loaded after styles.css and themes.css; every rule here targets classes that exist
+   only inside #landing-screen, so the app itself is untouched.
+   The hero and the closing block are a dark "stage" in every theme: a receipt under a lamp.
+   The stage takes its hue from the chosen style's accent, so each style gets its own night. */
+
+#landing-screen {
+  --stage: color-mix(in oklab, var(--accent) 20%, #03040c);
+  --stage-deep: color-mix(in oklab, var(--accent) 10%, #020208);
+  --stage-text: #f3f1fa;
+  --stage-muted: color-mix(in oklab, var(--stage-text) 66%, var(--stage));
+  --stage-mark: color-mix(in oklab, var(--accent) 45%, #ffffff);
+  --stage-line: color-mix(in oklab, var(--stage-text) 16%, transparent);
+  --paper: #f7f3ea;
+  --paper-edge: #e4ddcd;
+  --thermal: #2b2833;
+  --lamp: #ffd8a1;
+  --landing-display: var(--font);
+}
+
+/* The classic look gets a wide display face for its headlines; other styles keep their own font. */
+:root[data-style="classic"] #landing-screen,
+:root:not([data-style]) #landing-screen {
+  --landing-display: 'Unbounded', var(--font);
+}
+
+/* ---------- Navigation: transparent while it sits on the stage ---------- */
+
+.landing-nav {
+  transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease;
+}
+
+.landing-nav.on-stage {
+  --text: var(--stage-text);
+  --text-muted: var(--stage-muted);
+  --line: var(--stage-line);
+  --surface: color-mix(in oklab, var(--stage-text) 7%, transparent);
+  --accent-soft: color-mix(in oklab, var(--stage-text) 16%, transparent);
+  background: transparent;
+  border-bottom-color: transparent;
+  color: var(--stage-text);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.landing-nav.on-stage.scrolled {
+  background: color-mix(in oklab, var(--stage) 72%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+
+.landing-nav.on-stage .landing-lang-btn.selected { color: var(--stage-text); }
+
+.landing-nav.on-stage .landing-nav-cta {
+  background: var(--paper);
+  color: var(--thermal);
+}
+
+.landing-nav.on-stage .landing-nav-cta:hover { background: #ffffff; }
+
+/* ---------- Hero stage ---------- */
+
+.landing-hero {
+  --stage-h: 100svh;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0;
+  width: 100%;
+  min-height: var(--stage-h);
+  margin: -4.5rem 0 0;
+  padding: 0 1.25rem 3rem;
+  overflow: clip;
+  border-radius: 0 0 2rem 2rem;
+  background: var(--stage);
+  color: var(--stage-text);
+}
+
+.landing-stage {
+  position: relative;
+  z-index: 0;
+  height: 60svh;
+  margin: 0 -1.25rem;
+  overflow: hidden;
+  perspective: 1500px;
+  perspective-origin: 50% 10%;
+  pointer-events: none;
+  /* Phones: the paper sinks into the dark where the headline begins */
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 92%);
+  mask-image: linear-gradient(to bottom, #000 45%, transparent 92%);
+}
+
+/* A lamp above the paper, the accent glowing up from below, and a little film grain */
+.landing-stage-light {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 38% 55% at var(--ribbon-x, 50%) 8%, color-mix(in oklab, var(--lamp) 26%, transparent), transparent 70%),
+    radial-gradient(ellipse 70% 45% at var(--ribbon-x, 50%) 100%, color-mix(in oklab, var(--accent) 42%, transparent), transparent 72%),
+    radial-gradient(ellipse 90% 70% at 0% 100%, var(--stage-deep), transparent 70%);
+}
+
+.landing-stage-light::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.09;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* The paper comes out of the dark above the page: one smooth fade laid over it */
+.landing-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 42%;
+  background: linear-gradient(to bottom, var(--stage) 4%, color-mix(in oklab, var(--stage) 55%, transparent) 45%, transparent);
+}
+
+/* Wide screens only: a soft shadow where the paper meets the surface it spills onto */
+.landing-stage-floor { display: none; }
+
+/* The receipt itself: slices placed by landing-hero.js */
+.landing-ribbon {
+  --w: 248px;
+  position: absolute;
+  top: 0;
+  left: calc(var(--ribbon-x, 50%) - var(--w) / 2);
+  width: var(--w);
+  height: 100%;
+  transform-style: preserve-3d;
+  transform:
+    rotateY(calc(-14deg + var(--tilt-x, 0) * 7deg))
+    rotateX(calc(var(--tilt-y, 0) * -3deg));
+}
+
+.rb-seg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  height: 31px;              /* one pixel over the 30px step so slices never show a seam */
+  padding: 0 1.25rem;
+  transform-origin: 50% 0;
+  background: linear-gradient(90deg, var(--paper-edge), var(--paper) 7%, var(--paper) 93%, var(--paper-edge));
+  color: var(--thermal);
+  font-family: var(--font-receipt);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.rb-l { overflow: hidden; text-overflow: ellipsis; }
+.rb-r { font-weight: 600; }
+
+.rb-seg[data-kind="day"] {
+  align-items: flex-end;
+  padding-bottom: 6px;
+  color: color-mix(in oklab, var(--thermal) 62%, var(--paper));
+  font-size: 11px;
+}
+
+.rb-seg[data-kind="day"] .rb-r { color: var(--thermal); }
+
+.rb-seg[data-kind="brand"] {
+  justify-content: center;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+
+.rb-seg[data-kind="brand"]::before,
+.rb-seg[data-kind="brand"]::after {
+  content: "";
+  flex: 1;
+  border-top: 1.5px dashed color-mix(in oklab, var(--thermal) 45%, var(--paper));
+}
+
+.rb-seg[data-kind="brand"] .rb-r { display: none; }
+
+/* Darkness laid over each slice; its opacity is the lighting, set per frame */
+.rb-shade {
+  position: absolute;
+  inset: 0;
+  background: var(--stage-deep);
+  pointer-events: none;
+}
+
+/* ---------- Hero copy ---------- */
+
+.landing-hero-text {
+  position: relative;
+  z-index: 2;
+  margin-top: -4.5rem;
+}
+
+.landing-title {
+  max-width: 11ch;
+  margin: 0 0 1.25rem;
+  color: var(--stage-text);
+  font-family: var(--landing-display);
+  font-size: clamp(2.25rem, 9vw, 5rem);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.landing-lead {
+  max-width: 29rem;
+  margin: 0 0 2rem;
+  color: var(--stage-muted);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+/* On the stage the main button is a strip of the same paper */
+.landing-hero .landing-cta-main,
+.landing-final .landing-cta-main {
+  background: var(--paper);
+  color: var(--thermal);
+  box-shadow: 0 18px 40px -16px color-mix(in oklab, var(--lamp) 55%, transparent), 0 0 0 1px rgba(255, 255, 255, 0.4) inset;
+}
+
+.landing-hero .landing-cta-main:hover,
+.landing-final .landing-cta-main:hover { background: #ffffff; }
+
+.landing-hero .landing-cta:focus-visible,
+.landing-final .landing-cta:focus-visible,
+.landing-hero .landing-link:focus-visible {
+  outline: 3px solid var(--stage-mark);
+  outline-offset: 3px;
+}
+
+.landing-hero .google-g { box-shadow: 0 0 0 1px var(--paper-edge); }
+
+.landing-hero .landing-link {
+  border-bottom-color: var(--stage-mark);
+  color: var(--stage-text);
+}
+
+.landing-hero .landing-link:hover { color: var(--stage-mark); }
+
+.landing-hero .landing-facts {
+  margin-top: 2rem;
+  color: var(--stage-muted);
+}
+
+.landing-hero .landing-facts li::before { background: var(--stage-mark); }
+
+.landing-hero .login-error { color: #ffb3c1; }
+
+/* This month's total, on a pane of glass in front of the spill */
+.landing-month {
+  position: absolute;
+  z-index: 1;
+  top: calc(60svh - 11.5rem);
+  right: 1rem;
+  margin: 0;
+  padding: 0.875rem 1.125rem 1rem;
+  border: 1px solid var(--stage-line);
+  border-radius: 1.125rem;
+  background: color-mix(in oklab, var(--stage) 55%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: 0 24px 50px -24px rgba(0, 0, 0, 0.7);
+}
+
+.landing-month p { margin: 0; }
+
+.landing-month-label {
+  color: var(--stage-muted);
+  font-size: 0.8125rem;
+}
+
+.landing-month-total {
+  margin-top: 0.25rem !important;
+  color: var(--stage-text);
+  font-family: var(--font-receipt);
+  font-size: 1.625rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 640px) {
+  .landing-hero { padding: 0 2rem 4rem; }
+  .landing-stage { margin: 0 -2rem; height: 62svh; }
+  .landing-ribbon { --w: 300px; }
+  .landing-month { right: 2rem; top: calc(62svh - 12rem); }
+}
+
+/* Wide screens: the stage fills the hero, the paper hangs on the right, the copy sits bottom left */
+@media (min-width: 960px) {
+  .landing-hero {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    min-height: max(100svh, 46rem);
+    margin-top: -4.75rem;
+    padding: 7rem max(1.5rem, calc((100vw - 1160px) / 2 + 1.5rem)) 5rem;
+    border-radius: 0 0 2.75rem 2.75rem;
+  }
+
+  .landing-stage {
+    --ribbon-x: 71%;
+    position: absolute;
+    inset: 0;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+    perspective: 850px;
+    perspective-origin: 71% 16%;
+  }
+
+  .landing-stage-floor {
+    display: block;
+    position: absolute;
+    z-index: -1;           /* under the paper */
+    inset: auto auto 4% var(--ribbon-x);
+    width: 34rem;
+    height: 9rem;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(0, 0, 0, 0.5), transparent);
+    filter: blur(14px);
+  }
+
+  .landing-hero-text {
+    max-width: 36rem;
+    margin-top: 2rem;
+  }
+
+  .landing-title { font-size: clamp(3rem, 5.4vw, 5.25rem); }
+  .landing-lead { font-size: 1.1875rem; }
+
+  .landing-month {
+    top: auto;
+    right: max(1.5rem, calc((100vw - 1160px) / 2 + 1.5rem));
+    bottom: 3.5rem;
+    padding: 1.125rem 1.5rem 1.25rem;
+  }
+
+  .landing-month-total { font-size: 2.25rem; }
+}
+
+@media (min-width: 1400px) {
+  .landing-ribbon { --w: 320px; }
+}
+
+/* Without the hero script there is no paper: keep the stage lit so it never looks broken */
+@media (prefers-reduced-motion: reduce) {
+  .rb-seg { will-change: auto; }
+}
+
+/* ---------- Bank panel: card purchases arrive already sorted ---------- */
+
+.bank-feed {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.bank-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.5rem;
+  padding: 1rem 1.125rem;
+  border-radius: var(--radius);
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in oklab, var(--accent) 55%, transparent), transparent 60%),
+    var(--stage);
+  color: var(--stage-text);
+  font-family: var(--font-receipt);
+  font-size: 0.9375rem;
+  letter-spacing: 0.08em;
+}
+
+.bank-card-chip {
+  width: 2rem;
+  height: 1.4rem;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #f1dfa8, #b99a55);
+}
+
+.bank-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.bank-row-store {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bank-row-folder {
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bank-row-amount {
+  font-family: var(--font-receipt);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Closing block: back on the stage, under the same lamp ---------- */
+
+.landing-final {
+  background:
+    radial-gradient(ellipse 50% 80% at 85% 0%, color-mix(in oklab, var(--lamp) 18%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 70% at 15% 110%, color-mix(in oklab, var(--accent) 40%, transparent), transparent 70%),
+    var(--stage);
+  color: var(--stage-text);
+}
+
+.landing-final::before {
+  background: repeating-linear-gradient(to bottom, transparent 0 31px, var(--stage-line) 31px 32px);
+}
+
+.landing-final-title {
+  font-family: var(--landing-display);
+  font-weight: 600;
+  letter-spacing: -0.05em;
+}
+
+.landing-final-row p { color: var(--stage-muted); }
+

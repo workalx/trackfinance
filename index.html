@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Geologica:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Unbounded:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="styles.css?v=36">
   <link rel="stylesheet" href="themes.css?v=6">
+  <link rel="stylesheet" href="landing.css?v=3">
 </head>
 <body>
   <header class="app-header" id="app-header" hidden>
@@ -358,8 +359,12 @@
     </header>
 
     <div class="landing-hero">
-      <!-- The month total, huge and outlined behind everything; counts up with the receipt -->
-      <p class="landing-ghost" aria-hidden="true"><span id="landing-ghost-total">$1284.60</span></p>
+      <!-- The stage: an endless receipt hangs into the light and spills towards the visitor (landing-hero.js) -->
+      <div class="landing-stage" id="landing-stage" aria-hidden="true">
+        <div class="landing-stage-light"></div>
+        <div class="landing-ribbon" id="landing-ribbon"></div>
+        <div class="landing-stage-floor"></div>
+      </div>
 
       <div class="landing-hero-text">
         <h1 class="landing-title" data-i18n="landingTitle">Знайте, куди йдуть ваші гроші</h1>
@@ -379,26 +384,11 @@
         <p id="login-error" class="login-error" hidden></p>
       </div>
 
-      <!-- The app's own receipt, printed out of a slot -->
-      <div class="landing-demo" aria-hidden="true">
-        <div class="landing-printer"></div>
-        <div class="landing-paper">
-          <div class="receipt">
-            <div class="month-summary">
-              <p class="month-summary-folder" id="landing-demo-folder"></p>
-              <p class="monthly-total-label"><span data-i18n="monthlyTotalPrefix">Всього за</span> <span id="landing-demo-month"></span></p>
-              <p class="monthly-total" id="landing-demo-total">$1284.60</p>
-            </div>
-            <div id="landing-demo-list"></div>
-          </div>
-        </div>
+      <!-- This month's total, counted up while the paper prints -->
+      <div class="landing-month" aria-hidden="true">
+        <p class="landing-month-label"><span data-i18n="monthlyTotalPrefix">Всього за</span> <span id="landing-demo-month"></span></p>
+        <p class="landing-month-total" id="landing-demo-total">$1284.60</p>
       </div>
-    </div>
-
-    <!-- Two till-tape bands crossing each other; their speed follows the scroll -->
-    <div class="landing-tape" aria-hidden="true">
-      <div class="landing-tape-band landing-tape-a"><div class="landing-tape-track" id="landing-tape-a"></div></div>
-      <div class="landing-tape-band landing-tape-b"><div class="landing-tape-track" id="landing-tape-b"></div></div>
     </div>
 
     <!-- Features: pinned on wide screens while the panels slide sideways -->
@@ -416,6 +406,14 @@
               <p data-i18n="landingFeatureReportsText">Підсумки за місяць, рік або вибраний період з розбивкою за магазинами. Звіт можна одразу надрукувати.</p>
             </div>
             <div class="bento-report" id="landing-demo-report" aria-hidden="true"></div>
+          </article>
+
+          <article class="hpanel hpanel-bank">
+            <div class="hpanel-copy">
+              <h3 data-i18n="landingFeatureBankTitle">Банк додає покупки сам</h3>
+              <p data-i18n="landingFeatureBankText">Підключіть банк у налаштуваннях, і покупки з картки з'являтимуться самі, вже розкладені по папках. Перенесіть одну, і застосунок запам'ятає папку для цього магазину.</p>
+            </div>
+            <div class="bank-feed" id="landing-demo-bank" aria-hidden="true"></div>
           </article>
 
           <article class="hpanel hpanel-folders">
@@ -575,7 +573,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=35"></script>
+  <script type="module" src="app.js?v=38"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));

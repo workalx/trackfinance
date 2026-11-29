@@ -1,6 +1,8 @@
 // Home page motion, built on GSAP + ScrollTrigger (loaded from the CDN in index.html).
 // Everything here is an enhancement: without GSAP, or with reduced motion, the page stays fully visible.
 
+import { startHero, stopHero, isHeroRunning } from './landing-hero.js?v=1';
+
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const finePointer = window.matchMedia('(pointer: fine)');
 
@@ -41,6 +43,7 @@ function setupMagnetic(gsap) {
 // Runs the intro and wires the scroll effects; call each time the home page is shown.
 export function playLandingMotion({ formatAmount }) {
   stopLandingMotion();
+  startHero();
   if (!available()) return;
 
   const { gsap, ScrollTrigger } = window;
@@ -53,62 +56,33 @@ export function playLandingMotion({ formatAmount }) {
     ScrollTrigger.defaults({ scroller });
     const navHeight = () => scroller.querySelector('.landing-nav').offsetHeight;
 
-    // Intro: words rise out of their masks, the receipt prints and its total counts up.
+    // Intro: words rise out of their masks while the receipt prints and this month's total counts up.
     const title = scroller.querySelector('.landing-title');
     splitWords(title);
     const totalEl = document.getElementById('landing-demo-total');
-    const ghostEl = document.getElementById('landing-ghost-total');
     // The number itself comes from a data attribute: the shown text is locale-formatted ("1 284,60 ₴").
     const total = Number(totalEl.dataset.value) || 0;
     const counter = { value: 0 };
-    gsap.set('.landing-ghost', { xPercent: -50, x: 0 });
 
     gsap.timeline({ defaults: { ease: 'expo.out' } })
-      .from('.title-word-inner', { yPercent: 115, rotate: 4, duration: 1.2, stagger: 0.07 }, 0.1)
-      .from('.landing-lead, .landing-hero-actions, .landing-facts li', { y: 26, autoAlpha: 0, duration: 0.9, stagger: 0.08 }, 0.55)
-      .from('.landing-ghost', { yPercent: 25, autoAlpha: 0, duration: 1.8 }, 0.2)
-      .from('.landing-printer', { scaleX: 0.5, autoAlpha: 0, duration: 0.7 }, 0.2)
-      .from('.landing-paper .receipt', { yPercent: -102, duration: 1.7, ease: 'power3.out' }, 0.45)
-      .from('.landing-paper .day-block-header, .landing-paper .entry-row', {
-        autoAlpha: 0, x: -12, duration: 0.5, stagger: 0.12, ease: 'power2.out',
-      }, 1.05)
+      .from('.landing-stage', { autoAlpha: 0, duration: 1.6, ease: 'power2.out' }, 0)
+      .from('.title-word-inner', { yPercent: 115, rotate: 4, duration: 1.2, stagger: 0.07 }, 0.25)
+      .from('.landing-lead, .landing-hero-actions, .landing-facts li', { y: 26, autoAlpha: 0, duration: 0.9, stagger: 0.08 }, 0.7)
+      .from('.landing-month', { y: 20, autoAlpha: 0, duration: 1 }, 0.9)
       .to(counter, {
         value: total,
-        duration: 2,
+        duration: 2.4,
         ease: 'power3.out',
-        onUpdate: () => {
-          const text = formatAmount(counter.value);
-          totalEl.textContent = text;
-          ghostEl.textContent = text;
-        },
-      }, 0.55);
+        onUpdate: () => { totalEl.textContent = formatAmount(counter.value); },
+      }, 0.9);
 
-    // Hero depth on scroll: the ghost figure drifts up, the receipt tilts away.
+    // Leaving the hero: the copy drifts up a little faster than the page and the stage dims.
     const heroScroll = { trigger: '.landing-hero', start: 'top top', end: 'bottom top', scrub: true };
-    gsap.to('.landing-ghost', { yPercent: -45, ease: 'none', scrollTrigger: heroScroll });
-    gsap.to('.landing-demo', { y: -70, rotate: -3, ease: 'none', scrollTrigger: { ...heroScroll } });
-
-    // Till tape: two endless bands; scrolling fast spins them up.
-    const tapeA = gsap.to('#landing-tape-a', { xPercent: -50, duration: 38, ease: 'none', repeat: -1 });
-    const tapeB = gsap.fromTo('#landing-tape-b', { xPercent: -50 }, { xPercent: 0, duration: 46, ease: 'none', repeat: -1 });
-    ScrollTrigger.create({
-      trigger: '.landing-tape',
-      start: 'top bottom',
-      end: 'bottom top',
-      onUpdate: (self) => {
-        const boost = 1 + Math.min(Math.abs(self.getVelocity()) / 300, 7);
-        gsap.to([tapeA, tapeB], { timeScale: boost, duration: 0.2, overwrite: true });
-        gsap.to([tapeA, tapeB], { timeScale: 1, duration: 1.4, delay: 0.25, ease: 'power2.out' });
-      },
+    // Explicit start values: the intro above starts the month total hidden, and a plain .to() would record that.
+    gsap.fromTo('.landing-hero-text, .landing-month', { yPercent: 0, autoAlpha: 1 }, {
+      yPercent: -18, autoAlpha: 0.2, ease: 'none', immediateRender: false, scrollTrigger: heroScroll,
     });
-    gsap.fromTo('.landing-tape-a', { yPercent: -50, rotate: -6 }, {
-      rotate: -1.5, ease: 'none',
-      scrollTrigger: { trigger: '.landing-tape', start: 'top bottom', end: 'bottom top', scrub: true },
-    });
-    gsap.fromTo('.landing-tape-b', { yPercent: -50, rotate: 5 }, {
-      rotate: 1, ease: 'none',
-      scrollTrigger: { trigger: '.landing-tape', start: 'top bottom', end: 'bottom top', scrub: true },
-    });
+    gsap.to('.landing-stage', { yPercent: 12, ease: 'none', scrollTrigger: { ...heroScroll } });
 
     // Section headings slide in as they arrive.
     gsap.utils.toArray('.landing-section-head').forEach((head) => {
@@ -122,6 +96,12 @@ export function playLandingMotion({ formatAmount }) {
     gsap.from('.bento-bar span', {
       scaleX: 0, duration: 1.4, stagger: 0.14, ease: 'expo.out',
       scrollTrigger: { trigger: '.hpanel-reports', start: 'top 75%' },
+    });
+
+    // Bank purchases drop in one by one, as if they just arrived.
+    gsap.from('.bank-row', {
+      y: -14, autoAlpha: 0, duration: 0.7, stagger: 0.35, ease: 'back.out(1.6)',
+      scrollTrigger: { trigger: '.hpanel-bank', start: 'top 75%' },
     });
 
     mm = gsap.matchMedia();
@@ -220,16 +200,20 @@ export function playLandingMotion({ formatAmount }) {
 
 // Layout changed (style, language, fonts): recompute scroll positions on the next frame.
 export function refreshLandingMotion() {
+  // A language switch replaces the split headline with plain text: drop the label that still holds the old words.
+  const title = document.querySelector('.landing-title');
+  if (title && !title.querySelector('.title-word')) title.removeAttribute('aria-label');
   if (!ctx || !window.ScrollTrigger) return;
   cancelAnimationFrame(refreshFrame);
   refreshFrame = requestAnimationFrame(() => window.ScrollTrigger.refresh());
 }
 
 export function isLandingMotionRunning() {
-  return Boolean(ctx);
+  return Boolean(ctx) || isHeroRunning();
 }
 
 export function stopLandingMotion() {
+  stopHero();
   if (mm) { mm.revert(); mm = null; }
   if (!ctx) return;
   ctx.revert();

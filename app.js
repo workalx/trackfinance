@@ -6,8 +6,9 @@ import { db } from './firebase-config.js?v=2';
 import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=2';
-import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=3';
+import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=3';
+import { setReceiptLines } from './landing-hero.js?v=1';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
 import {
   setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, ICON_BANK,
@@ -348,28 +349,29 @@ function updateLandingMode() {
   });
 }
 
-// Sample receipt in the hero, dated this month so it never looks stale.
+// The hero's endless receipt: a few weeks of purchases up to today, so it never looks stale.
+// Oldest first: the paper prints in this order, so the newest day ends up on top, nearest the printer.
+function landingReceiptLines(today) {
+  const shops = [['Costco', 86.4], ['Walmart', 23.15], ['Freshco', 41.8], ['Dollarama', 12.5], ['Tim Hortons', 6.75],
+    ['Shoppers', 18.9], ['Costco', 154.3], ['Hydro One', 72.4], ['Walmart', 9.99], ['Freshco', 27.35], ['Rogers', 65], ['Dollarama', 8.25]];
+  const lines = [{ kind: 'brand', left: 'TrackFinance' }];
+  let next = 0;
+  for (let back = 12; back >= 0; back--) {
+    const date = new Date(today.year, today.month - 1, today.day - back * 2);
+    const rows = Array.from({ length: 1 + ((back * 5) % 3) }, () => shops[next++ % shops.length]);
+    const sum = rows.reduce((total, [, amount]) => total + amount, 0);
+    lines.push({ kind: 'gap' });
+    // On paper a day's rows hang below its date line, so they are printed before it.
+    rows.slice().reverse().forEach(([store, amount]) => lines.push({ kind: 'row', left: store, right: formatAmount(amount) }));
+    lines.push({ kind: 'day', left: formatFullDate(date.getDate(), date.getMonth() + 1, date.getFullYear()), right: formatAmount(sum) });
+  }
+  return lines;
+}
+
 function renderLandingDemo() {
   const today = todayDate();
-  document.getElementById('landing-demo-folder').textContent = folderLabel(FIXED_FOLDERS[0]);
   document.getElementById('landing-demo-month').textContent = MONTH_NAMES[profileData.language || 'en'][today.month - 1];
-  const blocks = [{ day: today.day, rows: [['Costco', 86.4], ['Walmart', 23.15]] }];
-  if (today.day > 2) blocks.push({ day: today.day - 2, rows: [['Freshco', 41.8]] });
-  document.getElementById('landing-demo-list').innerHTML = blocks.map((block) => {
-    const total = block.rows.reduce((sum, [, amount]) => sum + amount, 0);
-    const rows = block.rows.map(([store, amount]) => `
-      <div class="entry-row">
-        <div class="entry-main"><span class="entry-store">${store}</span></div>
-        <span class="entry-amount">${formatAmount(amount)}</span>
-      </div>`).join('');
-    return `
-      <div class="day-block">
-        <div class="day-block-header">
-          <span>${escapeHtml(formatFullDate(block.day, today.month, today.year))}</span>
-          <span class="day-block-total">${formatAmount(total)}</span>
-        </div>${rows}
-      </div>`;
-  }).join('');
+  setReceiptLines(landingReceiptLines(today));
 
   // Folder shares for the reports tile; they add up to the receipt's monthly total.
   const shares = [[FIXED_FOLDERS[0], 744.8], [FIXED_FOLDERS[1], 398.2], [FIXED_FOLDERS[2], 141.6]];
@@ -390,17 +392,19 @@ function renderLandingDemo() {
     ...storeChips,
   ].join('');
 
+  // Bank panel: card purchases arriving already sorted into folders.
+  const bankRows = [['Tim Hortons', 6.75, FIXED_FOLDERS[2]], ['Freshco', 41.8, FIXED_FOLDERS[0]], ['Hydro One', 72.4, FIXED_FOLDERS[1]]];
+  document.getElementById('landing-demo-bank').innerHTML = `
+    <div class="bank-card"><span class="bank-card-chip"></span><span class="bank-card-num">&bull;&bull;&bull;&bull; 4021</span></div>
+    ${bankRows.map(([store, amount, folder]) => `
+      <div class="bank-row">
+        <span class="bank-row-store">${store}</span>
+        <span class="bank-row-folder">${escapeHtml(folderLabel(folder))}</span>
+        <span class="bank-row-amount">${formatAmount(amount)}</span>
+      </div>`).join('')}`;
+
   document.getElementById('landing-demo-total').textContent = formatAmount(grandTotal);
   document.getElementById('landing-demo-total').dataset.value = String(grandTotal);
-  document.getElementById('landing-ghost-total').textContent = formatAmount(grandTotal);
-
-  // Till tapes: purchases on one band, what the app does on the other. Each set is doubled so the loop is seamless.
-  const purchases = [['Costco', 86.4], ['Walmart', 23.15], ['Freshco', 41.8], ['Dollarama', 12.5], ['Costco', 154.3], ['Walmart', 9.99]]
-    .map(([store, amount]) => `<span class="tape-item">${store} <strong>${formatAmount(amount)}</strong></span>`).join('');
-  const abilities = ['landingFeatureReportsTitle', 'landingFeatureFoldersTitle', 'landingFactSync', 'landingFactOffline', 'landingFactFree']
-    .map((key) => `<span class="tape-item">${escapeHtml(t(key))}</span>`).join('');
-  document.getElementById('landing-tape-a').innerHTML = purchases + purchases;
-  document.getElementById('landing-tape-b').innerHTML = abilities + abilities;
   refreshLandingMotion();
 }
 
