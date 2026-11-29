@@ -8,7 +8,7 @@ const ASSETS = [
   './index.html',
   './styles.css?v=36',
   './themes.css?v=6',
-  './app.js?v=44',
+  './app.js?v=45',
   './firebase-config.js?v=2',
   './i18n.js?v=3',
   './landing-motion.js?v=7',

@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Мої витрати</title>
   <link rel="manifest" href="manifest.json?v=2">
+  <!-- The installed app gets the icon of the last style and theme used on this device (see updateManifest in app.js) -->
+  <script>
+    try {
+      var look = localStorage.getItem('trackfinance-look');
+      if (/^[a-z]+-(light|dark)$/.test(look || '')) {
+        document.querySelector('link[rel="manifest"]').setAttribute('href', 'manifests/' + look + '.json?v=1');
+      }
+    } catch (e) { /* storage blocked: keep the default manifest */ }
+  </script>
   <meta name="theme-color" content="#5b45e0">
   <link rel="icon" href="icons/favicon.svg?v=2" type="image/svg+xml">
   <link rel="icon" href="icons/favicon-32.png?v=2" sizes="32x32" type="image/png">
@@ -580,7 +589,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=44"></script>
+  <script type="module" src="app.js?v=45"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));

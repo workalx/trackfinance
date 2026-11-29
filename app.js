@@ -386,9 +386,31 @@ function topBarColor() {
   return tokenColor(document.body, '--bg');
 }
 
+// The installed app's icon and splash colours come from the manifest, so each style and theme has its own
+// (built by scripts/build-theme-icons.mjs). The inline script in index.html picks the last one before this loads.
+const MANIFEST_VERSION = 1;
+const LOOK_KEY = 'trackfinance-look';
+
+function updateManifest() {
+  const { style, theme } = document.documentElement.dataset;
+  const look = `${style}-${theme}`;
+  if (!STYLES.includes(style) || !['light', 'dark'].includes(theme)) return;
+  let stored = null;
+  try { stored = localStorage.getItem(LOOK_KEY); } catch { /* storage blocked */ }
+  // Until someone signs in, keep the look of whoever installed the app on this device.
+  if (!currentUser && stored) return;
+  if (currentUser && stored !== look) {
+    try { localStorage.setItem(LOOK_KEY, look); } catch { /* storage blocked */ }
+  }
+  const link = document.querySelector('link[rel="manifest"]');
+  const href = `manifests/${look}.json?v=${MANIFEST_VERSION}`;
+  if (link && link.getAttribute('href') !== href) link.setAttribute('href', href);
+}
+
 function updateAppChrome() {
   if (!document.body) return;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', topBarColor());
+  updateManifest();
 
   const accent = tokenColor(document.body, '--accent');
   const ink = tokenColor(document.body, '--accent-ink');

@@ -1,0 +1,38 @@
+{
+  "id": "./",
+  "name": "TrackFinance",
+  "short_name": "TrackFinance",
+  "description": "Облік витрат за папками й магазинами: звіти, бюджети й регулярні платежі.",
+  "lang": "uk",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#edf1eb",
+  "theme_color": "#f8faf6",
+  "icons": [
+    {
+      "src": "../icons/themes/ledger-light-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icons/themes/ledger-light-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icons/themes/ledger-light-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "../icons/themes/ledger-light-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
