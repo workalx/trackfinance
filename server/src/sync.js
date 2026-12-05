@@ -54,11 +54,13 @@ function releaseLease(db, path, leaseId, now) {
   });
 }
 
-export async function setItemStatus(itemId, status, { db }) {
+// `reason` (what Plaid said, and where) stays on the server-only doc, so a lost sign-in can be traced later.
+export async function setItemStatus(itemId, status, { db, now = Date.now }, reason) {
   const item = await db.get(itemPath(itemId));
   if (!item) return;
+  console.warn('[status]', { itemId, from: item.status, to: status, reason });
   await db.batchWrite([
-    { update: itemPath(itemId), data: { status }, mustExist: true },
+    { update: itemPath(itemId), data: { status, statusReason: reason, statusChangedAt: new Date(now()) }, mustExist: true },
     { update: connectionPath(item.uid, itemId), data: { status }, mustExist: true },
   ]);
 }
@@ -173,7 +175,7 @@ export async function runSync(itemId, deps) {
       return;
     }
     if (plaidErrorCode(err) === 'ITEM_LOGIN_REQUIRED') {
-      await setItemStatus(itemId, 'login_required', ctx);
+      await setItemStatus(itemId, 'login_required', ctx, 'sync ITEM_LOGIN_REQUIRED');
       return;
     }
     throw err;

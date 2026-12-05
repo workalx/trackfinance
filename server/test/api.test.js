@@ -92,10 +92,29 @@ test('sandbox purchases are refused outside the sandbox', async () => {
   await assert.rejects(handlers.sandboxAddPurchases('u1', { itemId: 'i1' }, ctx), (e) => e instanceof HttpError && e.status === 400);
 });
 
-test('a login-required webhook marks the bank', async () => {
+test('a login-required webhook marks the bank', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
   const ctx = await ctxWith({ 'plaidItems/i1': await item('u1'), 'users/u1/bankConnections/i1': { status: 'ok' } });
   await handleWebhook({ webhook_type: 'ITEM', webhook_code: 'ERROR', item_id: 'i1', error: { error_code: 'ITEM_LOGIN_REQUIRED' } }, ctx);
   assert.equal(ctx.db.docs.get('users/u1/bankConnections/i1').status, 'login_required');
+});
+
+test('a status change keeps the webhook that caused it and when', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1'), 'users/u1/bankConnections/i1': { status: 'ok' } });
+  await handleWebhook({ webhook_type: 'ITEM', webhook_code: 'PENDING_DISCONNECT', item_id: 'i1' }, ctx);
+  const saved = ctx.db.docs.get('plaidItems/i1');
+  assert.equal(saved.statusReason, 'webhook ITEM PENDING_DISCONNECT');
+  assert.deepEqual(saved.statusChangedAt, new Date(NOW));
+});
+
+test('every Plaid webhook is logged with its type, code and error', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const ctx = await ctxWith();
+  await handleWebhook({ webhook_type: 'ITEM', webhook_code: 'NEW_ACCOUNTS_AVAILABLE', item_id: 'i1', error: { error_code: 'X' } }, ctx);
+  assert.deepEqual(log.mock.calls[0].arguments, ['[plaidWebhook]', { type: 'ITEM', code: 'NEW_ACCOUNTS_AVAILABLE', itemId: 'i1', errorCode: 'X' }]);
 });
 
 test('if saving a new connection fails, the bank access Plaid just granted is revoked', async () => {
@@ -118,6 +137,35 @@ test('Sync now asks Plaid to check the bank before syncing', async () => {
   assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1' }, ctx), { ok: true });
   assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/refresh', '/transactions/sync']);
   assert.deepEqual(ctx.plaid.calls[0].body, { access_token: 'access-u1' });
+});
+
+const MINUTE = 60_000;
+const syncRoutes = { '/transactions/refresh': () => ({}), '/transactions/sync': emptySync };
+
+test('opening the app refreshes a bank that was not refreshed in the last 15 minutes', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - 16 * MINUTE) }) }, syncRoutes);
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true });
+  assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/refresh', '/transactions/sync']);
+  assert.deepEqual(ctx.db.docs.get('plaidItems/i1').lastRefreshAt, new Date(NOW));
+});
+
+test('opening the app again within 15 minutes asks Plaid nothing', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - 14 * MINUTE) }) }, syncRoutes);
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true, skipped: true });
+  assert.deepEqual(ctx.plaid.calls, []);
+});
+
+test('opening the app leaves a bank that needs a new sign-in alone', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { status: 'login_required' }) }, syncRoutes);
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true, skipped: true });
+  assert.deepEqual(ctx.plaid.calls, []);
+});
+
+test('Sync now always refreshes and counts toward the 15 minutes', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - MINUTE) }) }, syncRoutes);
+  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1' }, ctx), { ok: true });
+  assert.equal(ctx.plaid.calls[0].endpoint, '/transactions/refresh');
+  assert.deepEqual(ctx.db.docs.get('plaidItems/i1').lastRefreshAt, new Date(NOW));
 });
 
 test('Sync now still syncs when Plaid refuses the refresh', async (t) => {

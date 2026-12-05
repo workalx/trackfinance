@@ -72,12 +72,21 @@ test('a new store is added to its folder\'s store list', async () => {
   assert.deepEqual(db.docs.get('users/u1').storesByFolder, { "Обов'язкові платежі": ['Rogers'] });
 });
 
-test('a bank that needs a new sign-in is marked so', async () => {
+test('a bank that needs a new sign-in is marked so', async (t) => {
+  t.mock.method(console, 'warn', () => {});
   const db = await setup();
   await runSync('i1', { db, plaid: fakePlaid({ '/transactions/sync': 'ITEM_LOGIN_REQUIRED' }), tokenKey, now: () => NOW });
   assert.equal(db.docs.get('plaidItems/i1').status, 'login_required');
   assert.equal(db.docs.get('users/u1/bankConnections/i1').status, 'login_required');
   assert.equal(db.docs.get('plaidItems/i1').syncLeaseId, null);
+});
+
+test('a sign-in lost during a sync is recorded with the Plaid error', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const db = await setup();
+  await runSync('i1', { db, plaid: fakePlaid({ '/transactions/sync': 'ITEM_LOGIN_REQUIRED' }), tokenKey, now: () => NOW });
+  assert.equal(db.docs.get('plaidItems/i1').statusReason, 'sync ITEM_LOGIN_REQUIRED');
+  assert.deepEqual(db.docs.get('plaidItems/i1').statusChangedAt, new Date(NOW));
 });
 
 const rogersTx = (id) => ({ ...costco, transaction_id: id, merchant_name: 'Rogers', personal_finance_category: { primary: 'RENT_AND_UTILITIES', detailed: 'RENT_AND_UTILITIES_TELEPHONE' } });

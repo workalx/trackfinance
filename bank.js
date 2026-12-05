@@ -147,11 +147,26 @@ export function disconnectAllBanks() {
   return call('disconnectAllBanks');
 }
 
+// Opening the app (or coming back to it) asks each bank for new purchases. Quiet: no toast, no busy state.
+// The Worker asks Plaid at most once every 15 minutes per bank and skips one that needs a new sign-in.
+function autoSync() {
+  connections.filter((conn) => conn.status === 'ok').forEach((conn) => {
+    call('syncBank', { itemId: conn.id, auto: true }).catch((err) => console.warn('[bank] auto sync failed:', err));
+  });
+}
+
 export function startBankSubscriptions(uid) {
   stopBankSubscriptions();
-  connectionsUnsub = onSnapshot(collection(db, 'users', uid, 'bankConnections'), (snapshot) => {
+  let firstSnapshot = true;
+  // With metadata changes, a server answer that only confirms the cache still arrives (fromCache: false).
+  connectionsUnsub = onSnapshot(collection(db, 'users', uid, 'bankConnections'), { includeMetadataChanges: true }, (snapshot) => {
     connections = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderBanks();
+    // The cached list can arrive first; wait for the server's so a bank's status is current.
+    if (firstSnapshot && !snapshot.metadata.fromCache) {
+      firstSnapshot = false;
+      autoSync();
+    }
   }, (err) => console.error('[bank] subscription failed:', err));
 }
 
@@ -208,5 +223,9 @@ export function renderBanks() {
 export function setupBanks(appDeps) {
   deps = appDeps;
   document.getElementById('settings-connect-bank').addEventListener('click', connectBank);
+  // An installed app on a phone is usually resumed, not reopened.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && connectionsUnsub) autoSync();
+  });
   renderBanks();
 }

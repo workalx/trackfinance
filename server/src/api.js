@@ -9,6 +9,7 @@ import { runSync, setItemStatus, itemPath, connectionPath } from './sync.js';
 const INSTITUTION_NAME_MAX = 60;
 const REMOVE_WAIT_MS = 1000;
 const REMOVE_ATTEMPTS = 45;
+const AUTO_REFRESH_MS = 15 * 60_000;
 
 export class HttpError extends Error {
   constructor(status, code) {
@@ -66,6 +67,18 @@ async function removeItem(itemId, ctx) {
     throw err;
   }
   await db.commit([{ delete: connectionPath(item.uid, itemId) }, { delete: path }]);
+}
+
+// Each refresh is a paid Plaid call. Claimed in a transaction, so two devices opening the app at once ask once.
+async function claimRefresh(path, auto, { db, now = Date.now }) {
+  return db.runTransaction(async (tx) => {
+    const data = await tx.get(path);
+    if (!data) return false;
+    const last = data.lastRefreshAt instanceof Date ? data.lastRefreshAt.getTime() : -Infinity;
+    if (auto && (data.status !== 'ok' || now() - last < AUTO_REFRESH_MS)) return false;
+    tx.update(path, { lastRefreshAt: new Date(now()) });
+    return true;
+  });
 }
 
 // Sandbox only: today-dated test purchases for a bank connected as user_transactions_dynamic.
@@ -130,8 +143,10 @@ export const handlers = {
     return { itemId, institutionName: name, duplicate: false };
   },
 
+  // `auto`: the app asking on open, which Plaid hears about at most once every 15 minutes per bank.
   async syncBank(uid, data, ctx) {
     const item = await ownedItem(uid, data?.itemId, ctx);
+    if (!(await claimRefresh(itemPath(data.itemId), data.auto === true, ctx))) return { ok: true, skipped: true };
     // Asks Plaid to check the bank now rather than on its own schedule; whatever it finds arrives as a
     // SYNC_UPDATES_AVAILABLE webhook. A paid add-on in Production: when it's refused, the sync below still runs.
     try {
@@ -173,9 +188,11 @@ const LOGIN_REQUIRED_CODES = new Set(['PENDING_EXPIRATION', 'PENDING_DISCONNECT'
 // Called only after the webhook's signature checked out.
 export async function handleWebhook(body, ctx) {
   const { webhook_type: type, webhook_code: code, item_id: itemId, error } = body || {};
+  console.log('[plaidWebhook]', { type, code, itemId, errorCode: error?.error_code || null });
   if (typeof itemId !== 'string' || !itemId || itemId.includes('/')) return;
+  const reason = ['webhook', type, code, error?.error_code].filter(Boolean).join(' ');
   if (type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') await runSync(itemId, ctx);
-  else if (type === 'ITEM' && code === 'ERROR' && error?.error_code === 'ITEM_LOGIN_REQUIRED') await setItemStatus(itemId, 'login_required', ctx);
-  else if (type === 'ITEM' && LOGIN_REQUIRED_CODES.has(code)) await setItemStatus(itemId, 'login_required', ctx);
-  else if (type === 'ITEM' && code === 'LOGIN_REPAIRED') await setItemStatus(itemId, 'ok', ctx);
+  else if (type === 'ITEM' && code === 'ERROR' && error?.error_code === 'ITEM_LOGIN_REQUIRED') await setItemStatus(itemId, 'login_required', ctx, reason);
+  else if (type === 'ITEM' && LOGIN_REQUIRED_CODES.has(code)) await setItemStatus(itemId, 'login_required', ctx, reason);
+  else if (type === 'ITEM' && code === 'LOGIN_REPAIRED') await setItemStatus(itemId, 'ok', ctx, reason);
 }
