@@ -113,7 +113,7 @@ export function createApp({ buildCtx = defaultBuildCtx, verifyUser = defaultVeri
     });
     if (!ok) return new Response(null, { status: 401 });
     // Answer Plaid at once and finish the sync in the background. A failure is logged, not retried:
-    // the cron catches up within 6 hours.
+    // the hourly cron catches up, within the hour while there are no more than CRON_BATCH connections.
     exec.waitUntil(handleWebhook(JSON.parse(rawBody), ctx)
       .catch((err) => console.error('[plaidWebhook] handling failed', { message: err.message })));
     return new Response(null, { status: 200 });
