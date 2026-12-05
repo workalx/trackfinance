@@ -150,6 +150,15 @@ export const handlers = {
     return { ok: true };
   },
 
+  // What went wrong in the app (Plaid Link's exit error, a failed call), so a failed sign-in can be traced.
+  async reportBankProblem(uid, data) {
+    const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+    console.warn('[appBankProblem]', {
+      uid, action: text(data?.action, 40), itemId: text(data?.itemId, 80), code: text(data?.code, 80), message: text(data?.message, 200),
+    });
+    return { ok: true };
+  },
+
   async disconnectBank(uid, data, ctx) {
     await ownedItem(uid, data?.itemId, ctx);
     await removeItem(data.itemId, ctx);

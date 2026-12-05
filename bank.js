@@ -56,7 +56,13 @@ function loadPlaidLink() {
   return plaidLoading;
 }
 
-// Resolves with { publicToken, metadata } when the user finishes, or null when they close Link.
+// Sent to the Worker log so a failed sign-in can be traced; never blocks or bothers the user.
+function reportProblem(action, { itemId, code, message } = {}) {
+  call('reportBankProblem', { action, itemId, code, message }).catch(() => {});
+}
+
+// Resolves with { publicToken, metadata } when the user finishes, { error, metadata } when Link ends on an error
+// (the bank didn't answer, the sign-in failed), or null when the user just closes it.
 function openLink(linkToken) {
   return new Promise((resolve) => {
     let settled = false;
@@ -69,7 +75,7 @@ function openLink(linkToken) {
     const handler = window.Plaid.create({
       token: linkToken,
       onSuccess: (publicToken, metadata) => finish({ publicToken, metadata }),
-      onExit: () => finish(null),
+      onExit: (error, metadata) => finish(error ? { error, metadata } : null),
     });
     handler.open();
   });
@@ -81,7 +87,9 @@ function localDate() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-async function withBusy(fn) {
+// `failure`: { action, itemId, retry } — the failure is reported, and `retry` puts "Try again" on the notice,
+// so the user doesn't have to find the bank in Settings again.
+async function withBusy(fn, failure = {}) {
   if (busy) return;
   busy = true;
   renderBanks();
@@ -89,7 +97,8 @@ async function withBusy(fn) {
     await fn();
   } catch (err) {
     console.error('[bank] action failed:', err);
-    deps.showToast(t('bankActionFailed'), 'warn');
+    reportProblem(failure.action || 'action', { itemId: failure.itemId, message: String(err && err.message || err) });
+    deps.showToast(t('bankActionFailed'), 'warn', failure.retry ? { label: t('bankTryAgain'), onClick: failure.retry } : null);
   } finally {
     busy = false;
     renderBanks();
@@ -101,6 +110,11 @@ function connectBank() {
     const [{ linkToken }] = await Promise.all([call('createLinkToken'), loadPlaidLink()]);
     const result = await openLink(linkToken);
     if (!result) return;
+    if (result.error) {
+      reportProblem('connect', linkProblem(result));
+      deps.showToast(t('bankActionFailed'), 'warn', { label: t('bankTryAgain'), onClick: connectBank });
+      return;
+    }
     deps.showToast(t('bankConnecting'));
     const { institutionName, duplicate } = await call('exchangePublicToken', {
       publicToken: result.publicToken,
@@ -113,16 +127,35 @@ function connectBank() {
       return;
     }
     deps.showToast(deps.tf('bankConnected', { name: institutionName }));
-  });
+  }, { action: 'connect', retry: connectBank });
 }
 
-// Update mode: the user signs in to the same bank again after its login expired.
+// Plaid's error code plus its own words and the Link session, which the Plaid dashboard can look up.
+function linkProblem({ error, metadata }) {
+  return {
+    code: error.error_code,
+    message: `${error.error_type}: ${error.display_message || error.error_message} (session ${metadata?.link_session_id || '?'})`,
+  };
+}
+
+// Update mode: the user signs in to the same bank again after its login expired. Any failure, in Link or
+// before it opens, ends on a notice with "Try again" right there.
 function reconnectBank(itemId) {
+  const name = () => (connections.find((c) => c.id === itemId) || {}).institutionName || 'Bank';
+  const retry = () => reconnectBank(itemId);
   return withBusy(async () => {
     const [{ linkToken }] = await Promise.all([call('createLinkToken', { itemId }), loadPlaidLink()]);
-    if (!(await openLink(linkToken))) return;
-    await call('syncBank', { itemId });
-  });
+    const result = await openLink(linkToken);
+    if (!result) return;
+    if (result.error) {
+      reportProblem('reconnect', { itemId, ...linkProblem(result) });
+      deps.showToast(deps.tf('bankSignInFailed', { name: name() }), 'warn', { label: t('bankTryAgain'), onClick: retry });
+      return;
+    }
+    deps.showToast(deps.tf('bankSignedInAgain', { name: name() }));
+    // The sign-in is repaired either way; if this sync fails, Plaid's webhook or the hourly run brings the purchases.
+    await call('syncBank', { itemId }).catch((err) => reportProblem('reconnectSync', { itemId, message: String(err.message) }));
+  }, { action: 'reconnect', itemId, retry });
 }
 
 function syncNow(itemId) {

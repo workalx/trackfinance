@@ -117,6 +117,27 @@ test('every Plaid webhook is logged with its type, code and error', async (t) =>
   assert.deepEqual(log.mock.calls[0].arguments, ['[plaidWebhook]', { type: 'ITEM', code: 'NEW_ACCOUNTS_AVAILABLE', itemId: 'i1', errorCode: 'X' }]);
 });
 
+test('a bank failure seen in the app is logged, cut to size', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const ctx = await ctxWith();
+  const result = await handlers.reportBankProblem('u1', {
+    action: 'reconnect', itemId: 'i1', code: 'INSTITUTION_NOT_RESPONDING', message: 'x'.repeat(500),
+  }, ctx);
+  assert.deepEqual(result, { ok: true });
+  const [label, logged] = warn.mock.calls[0].arguments;
+  assert.equal(label, '[appBankProblem]');
+  assert.deepEqual({ ...logged, message: logged.message.length }, {
+    uid: 'u1', action: 'reconnect', itemId: 'i1', code: 'INSTITUTION_NOT_RESPONDING', message: 200,
+  });
+});
+
+test('a bank failure report keeps only text fields', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const ctx = await ctxWith();
+  await handlers.reportBankProblem('u1', { action: { evil: true }, code: 42 }, ctx);
+  assert.deepEqual(warn.mock.calls[0].arguments[1], { uid: 'u1', action: null, itemId: null, code: null, message: null });
+});
+
 test('if saving a new connection fails, the bank access Plaid just granted is revoked', async () => {
   const ctx = await ctxWith({}, {
     '/item/public_token/exchange': () => ({ access_token: 'access-new', item_id: 'i9' }),
