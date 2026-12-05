@@ -9,7 +9,6 @@ import { runSync, setItemStatus, itemPath, connectionPath } from './sync.js';
 const INSTITUTION_NAME_MAX = 60;
 const REMOVE_WAIT_MS = 1000;
 const REMOVE_ATTEMPTS = 45;
-const AUTO_REFRESH_MS = 15 * 60_000;
 
 export class HttpError extends Error {
   constructor(status, code) {
@@ -67,18 +66,6 @@ async function removeItem(itemId, ctx) {
     throw err;
   }
   await db.commit([{ delete: connectionPath(item.uid, itemId) }, { delete: path }]);
-}
-
-// Each refresh is a paid Plaid call. Claimed in a transaction, so two devices opening the app at once ask once.
-async function claimRefresh(path, auto, { db, now = Date.now }) {
-  return db.runTransaction(async (tx) => {
-    const data = await tx.get(path);
-    if (!data) return false;
-    const last = data.lastRefreshAt instanceof Date ? data.lastRefreshAt.getTime() : -Infinity;
-    if (auto && (data.status !== 'ok' || now() - last < AUTO_REFRESH_MS)) return false;
-    tx.update(path, { lastRefreshAt: new Date(now()) });
-    return true;
-  });
 }
 
 // Sandbox only: today-dated test purchases for a bank connected as user_transactions_dynamic.
@@ -143,10 +130,15 @@ export const handlers = {
     return { itemId, institutionName: name, duplicate: false };
   },
 
-  // `auto`: the app asking on open, which Plaid hears about at most once every 15 minutes per bank.
+  // `auto`: the app asking on open. It only collects what Plaid already has: asking the bank itself makes some
+  // banks (CIBC, Plaid known issue KI123004) demand a new sign-in, so that stays with the user's own Sync now.
   async syncBank(uid, data, ctx) {
     const item = await ownedItem(uid, data?.itemId, ctx);
-    if (!(await claimRefresh(itemPath(data.itemId), data.auto === true, ctx))) return { ok: true, skipped: true };
+    if (data.auto === true) {
+      if (item.status !== 'ok') return { ok: true, skipped: true };
+      await runSync(data.itemId, ctx);
+      return { ok: true };
+    }
     // Asks Plaid to check the bank now rather than on its own schedule; whatever it finds arrives as a
     // SYNC_UPDATES_AVAILABLE webhook. A paid add-on in Production: when it's refused, the sync below still runs.
     try {

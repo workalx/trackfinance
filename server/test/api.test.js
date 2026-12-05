@@ -139,33 +139,18 @@ test('Sync now asks Plaid to check the bank before syncing', async () => {
   assert.deepEqual(ctx.plaid.calls[0].body, { access_token: 'access-u1' });
 });
 
-const MINUTE = 60_000;
 const syncRoutes = { '/transactions/refresh': () => ({}), '/transactions/sync': emptySync };
 
-test('opening the app refreshes a bank that was not refreshed in the last 15 minutes', async () => {
-  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - 16 * MINUTE) }) }, syncRoutes);
+test('opening the app syncs what Plaid already has without asking the bank', async () => {
+  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1') }, syncRoutes);
   assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true });
-  assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/refresh', '/transactions/sync']);
-  assert.deepEqual(ctx.db.docs.get('plaidItems/i1').lastRefreshAt, new Date(NOW));
-});
-
-test('opening the app again within 15 minutes asks Plaid nothing', async () => {
-  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - 14 * MINUTE) }) }, syncRoutes);
-  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true, skipped: true });
-  assert.deepEqual(ctx.plaid.calls, []);
+  assert.deepEqual(ctx.plaid.calls.map((c) => c.endpoint), ['/transactions/sync']);
 });
 
 test('opening the app leaves a bank that needs a new sign-in alone', async () => {
   const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { status: 'login_required' }) }, syncRoutes);
   assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1', auto: true }, ctx), { ok: true, skipped: true });
   assert.deepEqual(ctx.plaid.calls, []);
-});
-
-test('Sync now always refreshes and counts toward the 15 minutes', async () => {
-  const ctx = await ctxWith({ 'plaidItems/i1': await item('u1', { lastRefreshAt: new Date(NOW - MINUTE) }) }, syncRoutes);
-  assert.deepEqual(await handlers.syncBank('u1', { itemId: 'i1' }, ctx), { ok: true });
-  assert.equal(ctx.plaid.calls[0].endpoint, '/transactions/refresh');
-  assert.deepEqual(ctx.db.docs.get('plaidItems/i1').lastRefreshAt, new Date(NOW));
 });
 
 test('Sync now still syncs when Plaid refuses the refresh', async (t) => {

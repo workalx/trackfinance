@@ -147,25 +147,45 @@ export function disconnectAllBanks() {
   return call('disconnectAllBanks');
 }
 
-// Opening the app (or coming back to it) asks each bank for new purchases. Quiet: no toast, no busy state.
-// The Worker asks Plaid at most once every 15 minutes per bank and skips one that needs a new sign-in.
+// Opening the app (or coming back to it) collects new purchases Plaid already has, quietly: no toast, no busy
+// state. It never asks the bank itself, which makes CIBC demand a new sign-in (Plaid known issue KI123004).
 function autoSync() {
   connections.filter((conn) => conn.status === 'ok').forEach((conn) => {
     call('syncBank', { itemId: conn.id, auto: true }).catch((err) => console.warn('[bank] auto sync failed:', err));
   });
 }
 
+// A bank that needs a new sign-in sends nothing until the user signs in, so say so where they will see it,
+// with the sign-in one tap away. One notice names the first such bank; the Banks card lists them all.
+function promptSignIn() {
+  const conn = connections.find((c) => c.status === 'login_required');
+  if (!conn || busy) return;
+  deps.showToast(deps.tf('bankSignInNeeded', { name: conn.institutionName || 'Bank' }), 'warn', {
+    label: t('bankReconnect'),
+    onClick: () => reconnectBank(conn.id),
+  });
+}
+
+function onAppEnter() {
+  autoSync();
+  promptSignIn();
+}
+
 export function startBankSubscriptions(uid) {
   stopBankSubscriptions();
-  let firstSnapshot = true;
+  let serverSeen = false;
   // With metadata changes, a server answer that only confirms the cache still arrives (fromCache: false).
   connectionsUnsub = onSnapshot(collection(db, 'users', uid, 'bankConnections'), { includeMetadataChanges: true }, (snapshot) => {
+    const before = new Map(connections.map((c) => [c.id, c.status]));
     connections = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderBanks();
     // The cached list can arrive first; wait for the server's so a bank's status is current.
-    if (firstSnapshot && !snapshot.metadata.fromCache) {
-      firstSnapshot = false;
-      autoSync();
+    if (snapshot.metadata.fromCache) return;
+    if (!serverSeen) {
+      serverSeen = true;
+      onAppEnter();
+    } else if (connections.some((c) => c.status === 'login_required' && before.get(c.id) !== 'login_required')) {
+      promptSignIn();
     }
   }, (err) => console.error('[bank] subscription failed:', err));
 }
@@ -225,7 +245,7 @@ export function setupBanks(appDeps) {
   document.getElementById('settings-connect-bank').addEventListener('click', connectBank);
   // An installed app on a phone is usually resumed, not reopened.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && connectionsUnsub) autoSync();
+    if (document.visibilityState === 'visible' && connectionsUnsub) onAppEnter();
   });
   renderBanks();
 }
