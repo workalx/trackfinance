@@ -81,9 +81,12 @@ export function createFirestore({ projectId, getAccessToken, fetch }) {
   }
 
   async function queryEqual(collectionId, field, value) {
-    const rows = await request(`${base}:runQuery`, {
+    const parts = collectionId.split('/');
+    const collection = parts.pop();
+    const parent = parts.length ? `/${parts.join('/')}` : '';
+    const rows = await request(`${base}${parent}:runQuery`, {
       structuredQuery: {
-        from: [{ collectionId }],
+        from: [{ collectionId: collection }],
         where: { fieldFilter: { field: { fieldPath: fieldPath(field) }, op: 'EQUAL', value: toValue(value) } },
       },
     });

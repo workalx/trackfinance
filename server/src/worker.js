@@ -45,7 +45,7 @@ function corsHeaders(origin) {
 }
 
 const json = (status, body, origin) => new Response(JSON.stringify(body), {
-  status, headers: { 'content-type': 'application/json', ...corsHeaders(origin) },
+  status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...corsHeaders(origin) },
 });
 
 // Isolate-level caches: a new Google token or Plaid key only when the old one is gone.

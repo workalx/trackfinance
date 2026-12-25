@@ -5,6 +5,7 @@ import { plaidErrorCode } from './plaid.js';
 import { claimLease, FREE_LEASE } from './lease.js';
 import { findSameBank } from './items.js';
 import { runSync, setItemStatus, itemPath, connectionPath } from './sync.js';
+import { familyHandler } from './family.js';
 
 const INSTITUTION_NAME_MAX = 60;
 const REMOVE_WAIT_MS = 1000;
@@ -77,6 +78,8 @@ const SANDBOX_PURCHASES = [
 ];
 
 export const handlers = {
+  familyBudget: familyHandler(HttpError),
+
   async createLinkToken(uid, data, ctx) {
     const base = {
       user: { client_user_id: uid },

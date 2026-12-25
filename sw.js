@@ -1,21 +1,22 @@
 // Network-first: online visitors always get the latest deploy; the cache is only an offline fallback.
 // Because fresh responses refresh the cache, CACHE_NAME no longer needs bumping on each deploy.
-const CACHE_NAME = 'trackfinance-v1';
+const CACHE_NAME = 'trackfinance-v2';
 // Caches written by the old cache-first worker, which kept serving stale pages after a deploy.
 const LEGACY_CACHE_PREFIX = 'expense-tracker-';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=36',
+  './styles.css?v=37',
   './themes.css?v=6',
-  './app.js?v=45',
+  './app.js?v=46',
   './firebase-config.js?v=2',
-  './i18n.js?v=3',
+  './i18n.js?v=4',
   './landing-motion.js?v=7',
   './landing-hero.js?v=1',
   './landing.css?v=8',
   './dialog.js',
-  './bank.js',
+  './bank.js?v=2',
+  './family.js',
   './merchant.js',
   './manifest.json?v=2',
   './privacy.html',

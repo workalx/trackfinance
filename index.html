@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
   <!-- Fonts for the selectable styles; browsers only download the faces a page actually uses -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Geologica:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Unbounded:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=36">
+  <link rel="stylesheet" href="styles.css?v=37">
   <link rel="stylesheet" href="themes.css?v=6">
   <link rel="stylesheet" href="landing.css?v=8">
 </head>
@@ -203,6 +203,49 @@
       <div id="report-content"></div>
     </section>
 
+    <section id="family-screen" hidden>
+      <div class="panel family-panel">
+        <p class="settings-hint" data-i18n="familyIntro">Спільний облік з окремих акаунтів.</p>
+        <div class="family-actions">
+          <label for="family-month" data-i18n="familyMonth">Місяць</label>
+          <input id="family-month" class="dialog-input" type="month" required>
+          <button type="button" id="family-refresh" class="settings-action" data-i18n="familyRefresh">Оновити</button>
+        </div>
+        <p id="family-status" role="status"></p>
+        <div id="family-idle" class="family-actions" hidden>
+          <button type="button" id="family-create" class="settings-action" data-i18n="familyCreate">Створити бюджет</button>
+          <button type="button" id="family-join" class="settings-action" data-i18n="familyJoin">Приєднатися за кодом</button>
+        </div>
+      </div>
+      <div id="family-active" hidden>
+        <section class="panel family-panel" aria-labelledby="family-name">
+          <h2 id="family-name" class="panel-title"></h2>
+          <ul id="family-members" class="family-list"></ul>
+          <div id="family-invite-controls" class="family-actions"></div>
+          <label class="family-switch">
+            <input type="checkbox" id="family-mode" role="switch" aria-describedby="family-mode-note">
+            <span data-i18n="familyAll">Усі витрати</span>
+          </label>
+          <p id="family-mode-note" class="settings-hint"></p>
+        </section>
+        <section class="panel family-panel" aria-labelledby="family-ledger-title">
+          <h2 id="family-ledger-title" class="panel-title" data-i18n="familyLedger">Спільні записи</h2>
+          <p class="settings-hint" data-i18n="familyBalanceHint">Баланс — доходи мінус витрати в кожній валюті.</p>
+          <ul id="family-totals" class="family-list"></ul>
+          <button type="button" id="family-income" class="settings-action" data-i18n="familyAddIncome">Додати дохід</button>
+          <p id="family-empty" class="settings-empty" data-i18n="familyEmpty">За цей місяць ще немає спільних записів.</p>
+          <ul id="family-records" class="family-list"></ul>
+        </section>
+        <section id="family-own" class="panel family-panel" aria-labelledby="family-own-title">
+          <h2 id="family-own-title" class="panel-title" data-i18n="familyOwn">Мої витрати за місяць</h2>
+          <p class="settings-hint" data-i18n="familyOwnHint">Позначте витрати, якими хочете поділитися.</p>
+          <p id="family-own-empty" class="settings-empty" data-i18n="familyOwnEmpty">За цей місяць немає особистих витрат.</p>
+          <ul id="family-own-list" class="family-list"></ul>
+        </section>
+        <button type="button" id="family-leave" class="settings-action settings-action-danger"></button>
+      </div>
+    </section>
+
     <section id="settings-screen" hidden>
       <div class="settings-grid">
         <section class="panel settings-card" aria-labelledby="settings-lang-title">
@@ -341,6 +384,10 @@
     <button type="button" id="tab-reports" class="tab-btn">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <span data-i18n="tabReports">Звіти</span>
+    </button>
+    <button type="button" id="tab-family" class="tab-btn">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 20v-2a4 4 0 0 1 4-4h3a4 4 0 0 1 4 4v2m3-6a4 4 0 0 1 4 4v2M15 5a3 3 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.5" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span data-i18n="tabFamily">Родина</span>
     </button>
     <button type="button" id="tab-settings" class="tab-btn">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2L5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -589,7 +636,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=45"></script>
+  <script type="module" src="app.js?v=46"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));

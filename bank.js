@@ -22,18 +22,25 @@ let busy = false;
 
 const t = (key) => deps.t(key);
 // The Worker checks the Firebase ID token to know who is asking.
-async function call(name, data = {}) {
+export async function callWorker(name, data = {}, { signal } = {}) {
   const user = auth.currentUser;
   if (!user) throw new Error('not signed in');
   const res = await fetch(`${BANK_API_URL}/api/${name}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${await user.getIdToken()}`, 'content-type': 'application/json' },
     body: JSON.stringify(data),
+    signal,
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`[bank] ${name} failed: ${res.status} ${body.error || ''}`);
+  if (!res.ok) {
+    const err = new Error(`[worker] ${name} failed: ${res.status} ${body.error || ''}`);
+    err.code = body.error;
+    throw err;
+  }
   return body;
 }
+
+const call = callWorker;
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));

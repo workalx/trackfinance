@@ -53,6 +53,13 @@ const MIXED_WRITES = [
   { arrayUnion: 'users/u', fields: [{ field: ['storesByFolder', "Обов'язкові платежі"], values: ['Rogers'] }, { field: ['storesByFolder', 'Інше'], values: ['Netflix', 'Uber'] }] },
 ];
 
+test('queryEqual scopes a nested collection query to the requested user', async () => {
+  const fetch = fakeFetch([[200, []]]);
+  await db(fetch).queryEqual('users/u/entries', 'year', 2026);
+  assert.equal(fetch.calls[0].url, `${BASE}/users/u:runQuery`);
+  assert.deepEqual(fetch.calls[0].body.structuredQuery.from, [{ collectionId: 'entries' }]);
+});
+
 // A Firebase user's token may not call :batchWrite (Firestore answers 403), so writes go through :commit.
 test('batchWrite commits all writes at once with exists preconditions', async () => {
   const fetch = fakeFetch([[200, { writeResults: [{}, {}, {}, {}] }]]);

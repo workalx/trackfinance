@@ -6,14 +6,15 @@ import { db } from './firebase-config.js?v=2';
 import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=3';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=4';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
 import { setReceiptLines } from './landing-hero.js?v=1';
 import { openDialog, setSuggestions, setupDialog } from './dialog.js';
 import {
   setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, ICON_BANK,
-} from './bank.js';
+} from './bank.js?v=2';
 import { learnFolderRule, rekeyFolderRules } from './merchant.js';
+import { setupFamily, openFamily, resetFamily, renderFamily, cleanupFamily, exportFamily } from './family.js';
 
 let currentUser = null;
 
@@ -40,6 +41,7 @@ function startDataSubscriptions() {
     entries = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
     renderSettingsFolders();
+    renderFamily();
     if (!document.getElementById('reports-screen').hidden) renderReports();
   }, (err) => console.error('[entries] subscription failed:', err));
 
@@ -88,6 +90,7 @@ function stopDataSubscriptions() {
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
+  resetFamily();
   finishOnboarding();
   entries = [];
   profileData = visitorProfile();
@@ -98,7 +101,7 @@ function stopDataSubscriptions() {
   renderFolderTabs();
   refreshAllStoreSelects();
   if (!document.getElementById('manage-stores-screen').hidden) closeManageStores();
-  if (!document.getElementById('reports-screen').hidden) switchTab('add');
+  if (!document.getElementById('reports-screen').hidden || !document.getElementById('family-screen').hidden) switchTab('add');
 }
 
 // Who is signed in, shown in the sidebar above the sign-out button.
@@ -292,6 +295,7 @@ function applyTranslations() {
   updateSidebarSelection();
   renderSettingsFolders();
   renderBanks();
+  renderFamily();
   refreshCurrencyPrefixes();
   renderLandingDemo();
   // The privacy and terms pages open in the interface language
@@ -447,6 +451,7 @@ function visitorProfile() {
 }
 
 function showLanding() {
+  if (!document.getElementById('family-screen').hidden) switchTab('add');
   const landing = document.getElementById('landing-screen');
   const alreadyShown = !landing.hidden && isLandingMotionRunning();
   landing.hidden = false;
@@ -1296,8 +1301,9 @@ function grandTotalHtml(total, delta = '') {
 }
 
 // ---------- My data: everything the user owns, as one file, or gone for good
-function exportAllData() {
+async function exportAllData() {
   if (!currentUser) return;
+  const user = currentUser;
   const stamp = (value) => (value && typeof value.toDate === 'function' ? value.toDate().toISOString() : value ?? null);
   const data = {
     app: 'TrackFinance',
@@ -1306,6 +1312,12 @@ function exportAllData() {
     profile: profileData,
     entries: entries.map((e) => ({ ...e, createdAt: stamp(e.createdAt) })),
   };
+  try {
+    data.family = await exportFamily();
+  } catch {
+    if (currentUser === user) showToast(t('familyExportPartial'), 'warn');
+  }
+  if (currentUser !== user) return;
   const today = todayDate();
   downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `trackfinance-data-${today.year}-${pad2(today.month)}-${pad2(today.day)}.json`);
 }
@@ -1339,8 +1351,9 @@ async function deleteAccount() {
   // Always asked, not only when the list shows a bank: the server knows every connection, even a half-saved one.
   try {
     await disconnectAllBanks();
+    await cleanupFamily(user.uid);
   } catch (err) {
-    console.error('[account] bank disconnect failed:', err);
+    console.error('[account] unlink failed:', err);
     showToast(t('deleteAccountFailed'), 'over');
     return;
   }
@@ -1349,11 +1362,13 @@ async function deleteAccount() {
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
   try {
-    const snapshot = await getDocs(collection(db, 'users', user.uid, 'entries'));
-    for (let i = 0; i < snapshot.docs.length; i += 450) {
-      const batch = writeBatch(db);
-      snapshot.docs.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
-      await batch.commit();
+    for (const name of ['entries', 'familyIncome']) {
+      const snapshot = await getDocs(collection(db, 'users', user.uid, name));
+      for (let i = 0; i < snapshot.docs.length; i += 450) {
+        const batch = writeBatch(db);
+        snapshot.docs.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
     }
     await deleteDoc(doc(db, 'users', user.uid));
     await deleteUser(user);
@@ -1826,7 +1841,7 @@ function setupAddForm() {
   });
 }
 
-const TAB_TITLES = { add: 'appTitle', reports: 'tabReports', settings: 'sidebarTitle' };
+const TAB_TITLES = { add: 'appTitle', reports: 'tabReports', family: 'familyTitle', settings: 'sidebarTitle' };
 
 function switchTab(tabName) {
   document.getElementById('manage-stores-screen').hidden = true;
@@ -1837,12 +1852,15 @@ function switchTab(tabName) {
   const title = document.getElementById('page-title');
   title.dataset.i18n = TAB_TITLES[tabName];
   title.textContent = t(title.dataset.i18n);
+  if (tabName === 'family') openFamily();
+  else resetFamily();
 }
 
 function setupTabs() {
   document.getElementById('tab-home').addEventListener('click', showLanding);
   document.getElementById('tab-add').addEventListener('click', () => switchTab('add'));
   document.getElementById('tab-reports').addEventListener('click', () => switchTab('reports'));
+  document.getElementById('tab-family').addEventListener('click', () => switchTab('family'));
   document.getElementById('tab-settings').addEventListener('click', () => switchTab('settings'));
 }
 
@@ -2388,6 +2406,11 @@ document.addEventListener('DOMContentLoaded', () => {
   runSetup('showLanding', showLanding);
   runSetup('setupAuth', setupAuth);
   runSetup('setupTabs', setupTabs);
+  runSetup('setupFamily', () => setupFamily({
+    t, toast: showToast, today: todayDate, entries: () => entries, parseAmount,
+    currency: () => profileData.currency || DEFAULT_CURRENCY, currencies: CURRENCIES,
+    money: (amount, currency) => amountFormatter(currency).format(amount), date: formatFullDate,
+  }));
   runSetup('setupCalendar', setupCalendar);
   runSetup('setupFolderTabs', setupFolderTabs);
   runSetup('setupManageStores', setupManageStores);

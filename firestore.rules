@@ -26,6 +26,23 @@ service cloud.firestore {
         allow read: if isOwner(uid) || isBankSync();
         allow write: if isBankSync();
       }
+
+      match /familyIncome/{incomeId} {
+        allow read, delete: if isOwner(uid);
+        allow read, write: if isBankSync();
+      }
+    }
+
+    // The Worker verifies membership before returning the shared view.
+    match /families/{familyId} {
+      allow read, write: if isBankSync();
+    }
+    match /familyMemberships/{uid} {
+      allow get: if isOwner(uid);
+      allow read, write: if isBankSync();
+    }
+    match /familyInvites/{code} {
+      allow read, write: if isBankSync();
     }
 
     // Bank access tokens: only the Worker, never the app.

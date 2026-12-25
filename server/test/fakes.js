@@ -38,8 +38,8 @@ export function fakeFirestore(initial = {}) {
     get: async (path) => clone(docs.get(path)) ?? null,
     getAll: async (paths) => new Map(paths.filter((p) => docs.has(p)).map((p) => [p, clone(docs.get(p))])),
     queryEqual: async (collection, field, value) => [...docs.entries()]
-      .filter(([path, data]) => path.split('/').length === 2 && path.startsWith(`${collection}/`) && data[field] === value)
-      .map(([path, data]) => ({ id: path.split('/')[1], data: clone(data) })),
+      .filter(([path, data]) => path.slice(0, path.lastIndexOf('/')) === collection && data[field] === value)
+      .map(([path, data]) => ({ id: path.split('/').at(-1), data: clone(data) })),
     batchWrite: async (ops) => {
       // Like Firestore: one request may write each document only once.
       const paths = ops.map((op) => op.set || op.update || op.delete || op.arrayUnion);

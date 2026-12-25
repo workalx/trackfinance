@@ -11,6 +11,7 @@ A personal expense tracker PWA — add spending by folder and store, review it a
 - **Reports** — Month / Year / custom Period views, per-folder totals, per-store breakdown, and a print-friendly layout
 - **Settings sidebar** — switch language (Українська / English / Русский) and theme (light / dark) instantly, no reload; both sync to your account
 - **Bank sync (Plaid)** — connect a bank in Settings and card purchases are added automatically, sorted into folders by category; moving one teaches the folder for that shop. Server side is a Cloudflare Worker in `server/`; setup in `docs/bank-sync-setup.md`
+- **Family budget** — share selected expenses or all your expenses with up to seven other people, record shared income, and see a monthly balance per currency. Each member signs in with a separate Google account. See [Family setup and verification](docs/family-budget.md).
 - **PWA** — installable, works offline for previously loaded data via a service worker and Firestore's local cache
 
 ## Tech stack
