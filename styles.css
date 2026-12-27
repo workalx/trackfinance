@@ -873,7 +873,7 @@ main { padding: 1rem; }
   background: var(--surface);
 }
 
-.rail-brand, .sidebar-home { display: none; }
+.rail-brand { display: none; }
 .expense-tabs { display: contents; }
 
 .tab-btn {
@@ -911,11 +911,9 @@ main { padding: 1rem; }
 @media (width < 960px) {
   .has-family-nav .tab-bar {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 0.9fr) repeat(2, minmax(0, 1.1fr)) minmax(0, 0.8fr) minmax(0, 1.2fr);
+    padding-inline: 0.25rem;
   }
-
-  .has-family-nav #tab-home { display: none; }
-  .has-family-nav .sidebar-home { display: block; margin-bottom: 0.75rem; }
 
   .has-family-nav .tab-bar .tab-btn {
     min-width: 0;
@@ -932,6 +930,9 @@ main { padding: 1rem; }
     text-wrap: balance;
     overflow-wrap: anywhere;
   }
+
+  .has-family-nav .tab-bar .tab-btn svg { max-width: 100%; }
+  .has-family-nav #tab-family .family-tab-label { white-space: pre-line; }
 }
 
 /* Sidebar drawer (mobile) */

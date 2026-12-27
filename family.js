@@ -37,6 +37,16 @@ export function setupFamily({ t, tf, entries, folders, displayName, currency, fo
   const show = (id, visible) => { byId(id).hidden = !visible; };
   const label = (id, text) => { byId(id).textContent = text; };
 
+  function peerFolderAccess(folder) {
+    if (!isActive() || !peer) return null;
+    if (peer.mode === 'all') return true;
+    if (peer.mode === 'folders') return peer.selectedFolders.includes(folder);
+    if (peer.mode === 'selected') {
+      return peerLoading ? null : peerExpenses.some((entry) => entry.folder === folder);
+    }
+    return false;
+  }
+
   function sharedEntries() {
     if (!isActive()) return [];
     let own = [];
@@ -339,7 +349,7 @@ export function setupFamily({ t, tf, entries, folders, displayName, currency, fo
   window.addEventListener('hashchange', openInvite);
 
   return {
-    start, stop, render, isActive, isCombined, sharedEntries,
+    start, stop, render, isActive, isCombined, sharedEntries, peerFolderAccess,
     isLoadingShared: () => peerLoading,
     remove: (account) => removeFamily(account),
     setCurrency: (code) => {
