@@ -2145,6 +2145,36 @@ document.addEventListener('keydown', (event) => {
   menu.open = false;
   menu.querySelector('summary').focus();
 });
+
+let openEntryMenu = null;
+
+function positionEntryMenu() {
+  if (!openEntryMenu?.open || !openEntryMenu.isConnected) return;
+  const narrow = window.matchMedia('(width < 960px)').matches;
+  const top = narrow ? document.getElementById('app-header').getBoundingClientRect().bottom : 0;
+  const bottom = narrow ? document.querySelector('.tab-bar').getBoundingClientRect().top : window.innerHeight;
+  const trigger = openEntryMenu.querySelector('summary').getBoundingClientRect();
+  const options = openEntryMenu.querySelector('.entry-menu-options');
+  const above = trigger.top - top - 4;
+  const below = bottom - trigger.bottom - 4;
+  const openAbove = below < options.scrollHeight + 2 && above > below;
+  openEntryMenu.classList.toggle('opens-up', openAbove);
+  options.style.maxHeight = `${Math.max(0, openAbove ? above : below)}px`;
+}
+
+document.getElementById('entries-list').addEventListener('toggle', (event) => {
+  const menu = event.target;
+  if (!menu.matches('.entry-menu')) return;
+  if (menu.open) {
+    openEntryMenu = menu;
+    positionEntryMenu();
+  } else if (openEntryMenu === menu) {
+    openEntryMenu = null;
+  }
+}, true);
+window.addEventListener('resize', positionEntryMenu);
+window.addEventListener('scroll', positionEntryMenu, { passive: true });
+
 function computeBreakdown(monthEntries) {
   const totals = new Map();
   monthEntries.forEach((e) => {

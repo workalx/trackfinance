@@ -6,9 +6,9 @@ const LEGACY_CACHE_PREFIX = 'expense-tracker-';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=41',
+  './styles.css?v=42',
   './themes.css?v=6',
-  './app.js?v=50',
+  './app.js?v=51',
   './firebase-config.js?v=2',
   './i18n.js?v=7',
   './landing-motion.js?v=7',
