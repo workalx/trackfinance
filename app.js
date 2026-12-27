@@ -7,7 +7,7 @@ import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
   getDocsFromServer, where,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=6';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=7';
 import { setupFamily } from './family.js?v=3';
 import { inviteId, normalizeDisplayName, saveDisplayName, saveFolderChange, DISPLAY_NAME_LIMIT } from './family-data.js?v=3';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
@@ -113,6 +113,7 @@ function stopDataSubscriptions() {
   entries = [];
   profileData = visitorProfile();
   selectedFolder = FIXED_FOLDERS[0];
+  peerHistoryFolder = null;
   applyTranslations();
   applyTheme();
   render();
@@ -649,6 +650,7 @@ function getCurrentMonthYear() {
 let entries = [];
 let entriesUnsub = null;
 let selectedFolder = FIXED_FOLDERS[0];
+let peerHistoryFolder = null;
 
 // Amounts are stored as plain numbers; the currency only changes how they are shown.
 const CURRENCIES = ['UAH', 'USD', 'EUR', 'PLN', 'GBP', 'CAD'];
@@ -720,28 +722,44 @@ function groupEntriesByDay(list) {
   return [...map.values()];
 }
 
+function historyView() {
+  const shared = Boolean(family?.isActive() && (activeTab === 'family' || (activeTab === 'add' && family.isCombined())));
+  const source = shared ? family.sharedEntries() : entries;
+  const folders = new Set(allFolders());
+  if (shared) {
+    source.forEach((entry) => {
+      if (entry.fromPeer && typeof entry.folder === 'string' && entry.folder) folders.add(entry.folder);
+    });
+  }
+  const folder = shared && folders.has(peerHistoryFolder) ? peerHistoryFolder : selectedFolder;
+  return { shared, source, folders: [...folders], folder };
+}
+
 function render() {
   const { month, year } = getCurrentMonthYear();
-  const allFoldersVisible = Boolean(family?.isActive());
-  const shared = family?.isActive() && (activeTab === 'family' || (activeTab === 'add' && family.isCombined()));
+  const hasFamily = Boolean(family?.isActive());
+  const view = historyView();
+  const { shared, source, folder } = view;
+  renderFolderTabs(false, view);
   document.getElementById('month-name').textContent = MONTH_NAMES[profileData.language || 'en'][month - 1];
-  document.getElementById('summary-folder').textContent = allFoldersVisible ? t('personalAllFolders') : folderLabel(selectedFolder);
-  document.getElementById('new-expense-folder-label').hidden = !allFoldersVisible;
-  document.getElementById('empty-state-title').textContent = t(shared ? 'familyNoShared' : allFoldersVisible ? 'personalEmpty' : 'emptyState');
+  document.getElementById('summary-folder').textContent = folderLabel(folder);
+  document.getElementById('entry-form-title').textContent = folder === selectedFolder
+    ? t('newExpenseTitle') : tf('newExpenseInFolder', { folder: folderLabel(selectedFolder) });
+  document.getElementById('empty-state-title').textContent = t(shared ? 'familyNoShared' : 'emptyState');
   document.getElementById('empty-state-hint').hidden = Boolean(shared);
-  document.getElementById('receipt-title').textContent = t(allFoldersVisible ? expenseTabTitle() : 'listHeaderTitle');
+  document.getElementById('receipt-title').textContent = t(hasFamily ? expenseTabTitle() : 'listHeaderTitle');
   const sharedStatus = document.getElementById('family-shared-status');
   sharedStatus.hidden = !shared || !family.isLoadingShared();
   sharedStatus.textContent = sharedStatus.hidden ? '' : t('familyLoading');
 
   const timestamp = (entry) => entry.createdAt?.seconds || 0;
-  const visibleEntries = shared ? family.sharedEntries().sort((a, b) => timestamp(a) - timestamp(b))
-    : allFoldersVisible ? entries : entries.filter((e) => e.folder === selectedFolder);
+  const visibleEntries = source.filter((entry) => entry.folder === folder);
+  if (shared) visibleEntries.sort((a, b) => timestamp(a) - timestamp(b));
 
   const monthEntries = visibleEntries.filter((e) => e.month === month && e.year === year);
   const total = monthEntries.reduce((sum, e) => sum + e.amount, 0);
-  document.getElementById('monthly-total').textContent = allFoldersVisible ? formatPersonalTotal(monthEntries) : formatAmount(total);
-  const limit = allFoldersVisible ? 0 : folderBudget(selectedFolder);
+  document.getElementById('monthly-total').textContent = hasFamily ? formatPersonalTotal(monthEntries) : formatAmount(total);
+  const limit = shared ? 0 : folderBudget(folder);
   const meter = document.getElementById('budget-meter');
   meter.hidden = !limit;
   meter.innerHTML = limit ? budgetMeterHtml(total, limit) : '';
@@ -773,7 +791,7 @@ function render() {
     const dayTotal = block.entries.reduce((sum, e) => sum + e.amount, 0);
     header.innerHTML = `
       <span>${escapeHtml(formatFullDate(block.day, block.month, block.year))}</span>
-      <span class="day-block-total">${allFoldersVisible ? formatPersonalTotal(block.entries) : formatAmount(dayTotal)}</span>
+      <span class="day-block-total">${hasFamily ? formatPersonalTotal(block.entries) : formatAmount(dayTotal)}</span>
     `;
     blockEl.appendChild(header);
 
@@ -787,7 +805,6 @@ function render() {
         if (mayEdit) row.dataset.id = entry.id;
         const detail = [
           shared && entry.author ? tf('familyAuthor', { name: entry.author }) : '',
-          allFoldersVisible && entry.folder ? folderLabel(entry.folder) : '',
           entry.note,
         ].filter(Boolean).join(' · ');
         row.innerHTML = `
@@ -797,7 +814,7 @@ function render() {
             <span class="entry-store">${escapeHtml(entry.store)}</span>
             ${entry.currency && entry.currency !== (profileData.currency || DEFAULT_CURRENCY) ? `<span class="entry-currency">${escapeHtml(entry.currency)}</span>` : ''}
           </div>
-          <span class="entry-amount">${allFoldersVisible ? amountFormatter(personalCurrency(entry)).format(entry.amount) : formatAmount(entry.amount)}</span>
+          <span class="entry-amount">${hasFamily ? amountFormatter(personalCurrency(entry)).format(entry.amount) : formatAmount(entry.amount)}</span>
           ${mayEdit ? entryActionsHtml() : ''}
           ${detail ? `<p class="entry-note${shared ? ' family-author' : ''}">${escapeHtml(detail)}</p>` : ''}
         `;
@@ -1076,31 +1093,37 @@ async function createFolder() {
   return name;
 }
 
-function renderFolderTabs(revealSelected = false) {
+let folderTabsKey = '';
+
+function renderFolderTabs(revealSelected = false, view = historyView()) {
   const container = document.getElementById('folder-tabs');
-  const scrollLeft = container.scrollLeft;
-  container.innerHTML = '';
-
-  allFolders().forEach((name) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'folder-tab' + (name === selectedFolder ? ' selected' : '');
-    btn.textContent = folderLabel(name);
-    btn.addEventListener('click', () => switchFolder(name));
-    container.appendChild(btn);
-  });
-
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'folder-tab add-folder';
-  addBtn.textContent = `+ ${t('addFolderChip')}`;
-  addBtn.addEventListener('click', async () => {
-    const name = await createFolder();
-    if (name) switchFolder(name);
-  });
-  container.appendChild(addBtn);
-
-  container.scrollLeft = scrollLeft;
+  const key = JSON.stringify([profileData.language, view.folder, view.folders]);
+  if (key !== folderTabsKey) {
+    folderTabsKey = key;
+    const scrollLeft = container.scrollLeft;
+    const focused = container.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
+    const buttons = view.folders.map((name) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.folder = name;
+      btn.className = 'folder-tab' + (name === view.folder ? ' selected' : '');
+      btn.setAttribute('aria-pressed', String(name === view.folder));
+      btn.textContent = folderLabel(name);
+      btn.addEventListener('click', () => switchFolder(name));
+      return btn;
+    });
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'folder-tab add-folder';
+    addBtn.textContent = `+ ${t('addFolderChip')}`;
+    addBtn.addEventListener('click', async () => {
+      const name = await createFolder();
+      if (name) switchFolder(name);
+    });
+    container.replaceChildren(...buttons, addBtn);
+    container.scrollLeft = scrollLeft;
+    buttons.find((button) => button.dataset.folder === focused)?.focus({ preventScroll: true });
+  }
   if (revealSelected && container.scrollWidth > container.clientWidth) {
     const selectedTab = container.querySelector('.selected');
     if (!selectedTab) return;
@@ -1517,9 +1540,16 @@ window.addEventListener('appinstalled', () => {
 });
 
 function switchFolder(name) {
-  selectedFolder = name;
+  if (allFolders().includes(name)) {
+    selectedFolder = name;
+    peerHistoryFolder = null;
+    refreshAllStoreSelects();
+  } else {
+    const view = historyView();
+    if (!view.shared || !view.folders.includes(name)) return;
+    peerHistoryFolder = name;
+  }
   renderFolderTabs(true);
-  refreshAllStoreSelects();
   render();
 }
 
@@ -1960,7 +1990,10 @@ function refreshFamilyViews() {
   const label = document.getElementById('personal-tab-label');
   label.dataset.i18n = combined ? 'expensesTab' : active ? 'familyPersonal' : 'tabAdd';
   label.textContent = t(label.dataset.i18n);
-  if (!active) reportSource = 'personal';
+  if (!active) {
+    reportSource = 'personal';
+    peerHistoryFolder = null;
+  }
   updateReportSource();
   if ((!active || combined) && activeTab === 'family') switchTab('add');
   else updateTabTitle();
