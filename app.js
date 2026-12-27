@@ -5,17 +5,28 @@ import {
 import { db } from './firebase-config.js?v=2';
 import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
+  getDocsFromServer, where,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=3';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=7';
+import { setupFamily } from './family.js?v=3';
+import { inviteId, normalizeDisplayName, saveDisplayName, saveFolderChange, DISPLAY_NAME_LIMIT } from './family-data.js?v=3';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
 import { setReceiptLines } from './landing-hero.js?v=1';
-import { openDialog, setSuggestions, setupDialog } from './dialog.js';
+import { openDialog, setupDialog } from './dialog.js';
 import {
   setupBanks, startBankSubscriptions, stopBankSubscriptions, renderBanks, disconnectAllBanks, ICON_BANK,
 } from './bank.js';
 import { learnFolderRule, rekeyFolderRules } from './merchant.js';
 
 let currentUser = null;
+let family;
+let automaticNameUid = '';
+let activeTab = 'add';
+let reportSource = 'personal';
+
+function automaticName(user) {
+  return normalizeDisplayName(user.displayName || user.email?.split('@')[0]) || t('accountDefaultName');
+}
 
 function showLoginScreen() {
   showLanding();
@@ -35,20 +46,25 @@ function showApp() {
 }
 
 function startDataSubscriptions() {
+  const joiningFamily = Boolean(inviteId());
+  const uid = currentUser.uid;
   const entriesQuery = query(collection(db, 'users', currentUser.uid, 'entries'), orderBy('createdAt'));
   entriesUnsub = onSnapshot(entriesQuery, (snapshot) => {
     entries = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
     renderSettingsFolders();
+    family?.render();
     if (!document.getElementById('reports-screen').hidden) renderReports();
   }, (err) => console.error('[entries] subscription failed:', err));
 
   const profileRef = doc(db, 'users', currentUser.uid);
   profileUnsub = onSnapshot(profileRef, (snap) => {
+    if (currentUser?.uid !== uid) return;
     if (!snap.exists()) {
       setDoc(profileRef, {
         customFolders: [], storesByFolder: {}, removedDefaultStores: {},
-        language: 'en', theme: 'light', onboardingDone: false,
+        language: profileData.language || 'en', theme: 'light', onboardingDone: false,
+        displayName: automaticName(currentUser),
       }, { merge: true }).catch((err) => console.error('[profile] init failed:', err));
       return;
     }
@@ -61,6 +77,7 @@ function startDataSubscriptions() {
       theme: data.theme || 'light',
       style: STYLES.includes(data.style) ? data.style : 'classic',
       photo: typeof data.photo === 'string' ? data.photo : '',
+      displayName: normalizeDisplayName(data.displayName),
       currency: CURRENCIES.includes(data.currency) ? data.currency : DEFAULT_CURRENCY,
       budgets: data.budgets && typeof data.budgets === 'object' ? data.budgets : {},
       bankFolderRules: data.bankFolderRules && typeof data.bankFolderRules === 'object' ? data.bankFolderRules : {},
@@ -77,8 +94,11 @@ function startDataSubscriptions() {
     render();
     if (!document.getElementById('manage-stores-screen').hidden) renderManageStores();
     if (!document.getElementById('reports-screen').hidden) renderReports();
-    // Only profiles created after onboarding shipped carry `false`; older accounts skip the tour.
-    if (data.onboardingDone === false) startOnboarding();
+    if (automaticNameUid !== uid && (data.nameSetupPending === true || typeof data.displayName !== 'string')) {
+      automaticNameUid = uid;
+      saveDisplayName(uid, automaticName(currentUser)).catch((error) => console.error('[profile] initial name failed:', error));
+    }
+    if (data.onboardingDone === false && !joiningFamily && !family?.isActive()) startOnboarding();
   }, (err) => console.error('[profile] subscription failed:', err));
 
   startBankSubscriptions(currentUser.uid);
@@ -89,9 +109,11 @@ function stopDataSubscriptions() {
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
   finishOnboarding();
+  automaticNameUid = '';
   entries = [];
   profileData = visitorProfile();
   selectedFolder = FIXED_FOLDERS[0];
+  peerHistoryFolder = null;
   applyTranslations();
   applyTheme();
   render();
@@ -107,9 +129,10 @@ function renderAccount() {
   const block = document.getElementById('sidebar-account');
   block.hidden = !currentUser;
   if (!currentUser) return;
-  const name = currentUser.displayName || currentUser.email || '';
+  const displayName = profileData.displayName || currentUser.displayName;
+  const name = displayName || currentUser.email || '';
   document.getElementById('account-name').textContent = name;
-  document.getElementById('account-email').textContent = currentUser.displayName ? (currentUser.email || '') : '';
+  document.getElementById('account-email').textContent = displayName ? (currentUser.email || '') : '';
   document.getElementById('account-initial').textContent = name.trim().charAt(0).toUpperCase();
 
   const photoSrc = profileData.photo || currentUser.photoURL || '';
@@ -122,6 +145,31 @@ function renderAccount() {
   change.dataset.i18n = photoSrc ? 'accountPhotoChange' : 'accountPhotoAdd';
   change.textContent = t(change.dataset.i18n);
   document.getElementById('account-photo-remove').hidden = !profileData.photo;
+}
+
+async function editDisplayName() {
+  const user = currentUser;
+  if (!user) return;
+  const result = await openDialog({
+    title: t('accountNameEdit'),
+    message: t('accountNameHint'),
+    fields: [{
+      name: 'displayName',
+      label: t('accountNameLabel'),
+      value: profileData.displayName || '',
+      maxlength: DISPLAY_NAME_LIMIT,
+    }],
+    confirmLabel: t('accountNameSave'),
+    cancelLabel: t('dialogCancel'),
+  });
+  if (currentUser?.uid !== user.uid || !result) return;
+  try {
+    await saveDisplayName(user.uid, normalizeDisplayName(result.displayName));
+    if (currentUser?.uid === user.uid) showToast(t('accountNameSaved'), 'success');
+  } catch (error) {
+    console.error('[profile] name update failed:', error);
+    if (currentUser?.uid === user.uid) showToast(t('accountNameFailed'), 'warn');
+  }
 }
 
 // Uploaded photos are cropped to a square and shrunk, so they fit in the profile document (Firestore caps it at 1 MB).
@@ -247,13 +295,18 @@ function setupAuth() {
   });
 
   onAuthStateChanged(auth, (user) => {
+    if (!user || (currentUser && currentUser.uid !== user.uid)) {
+      currentUser = null;
+      family?.stop();
+      stopDataSubscriptions();
+    }
     currentUser = user;
     renderAccount();
     if (user) {
       showApp();
       startDataSubscriptions();
+      family?.start(user.uid);
     } else {
-      stopDataSubscriptions();
       showLoginScreen();
     }
   });
@@ -288,12 +341,14 @@ function applyTranslations() {
     el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel));
   });
   document.title = t('appTitle');
+  document.getElementById('settings-account-name').textContent = profileData.displayName || t('accountNameMissing');
   updateDateFieldLabel();
   updateSidebarSelection();
   renderSettingsFolders();
   renderBanks();
   refreshCurrencyPrefixes();
   renderLandingDemo();
+  family?.render();
   // The privacy and terms pages open in the interface language
   document.querySelectorAll('a[href^="privacy.html"], a[href^="terms.html"]').forEach((a) => {
     a.href = `${a.getAttribute('href').split('?')[0]}?lang=${lang}`;
@@ -595,6 +650,7 @@ function getCurrentMonthYear() {
 let entries = [];
 let entriesUnsub = null;
 let selectedFolder = FIXED_FOLDERS[0];
+let peerHistoryFolder = null;
 
 // Amounts are stored as plain numbers; the currency only changes how they are shown.
 const CURRENCIES = ['UAH', 'USD', 'EUR', 'PLN', 'GBP', 'CAD'];
@@ -636,6 +692,7 @@ function refreshCurrencyPrefixes() {
 function setCurrency(currency) {
   profileData = { ...profileData, currency };
   saveProfileFields({ currency });
+  family?.setCurrency(currency);
   refreshCurrencyPrefixes();
   updateSidebarSelection();
   render();
@@ -646,6 +703,7 @@ function setCurrency(currency) {
 
 const ICON_EDIT = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_REPEAT = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_MORE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>';
 const ICON_DELETE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 let listSortMode = 'date';
@@ -664,22 +722,49 @@ function groupEntriesByDay(list) {
   return [...map.values()];
 }
 
+function historyView() {
+  const shared = Boolean(family?.isActive() && (activeTab === 'family' || (activeTab === 'add' && family.isCombined())));
+  const source = shared ? family.sharedEntries() : entries;
+  const folders = new Set(allFolders());
+  if (shared) {
+    source.forEach((entry) => {
+      if (entry.fromPeer && typeof entry.folder === 'string' && entry.folder) folders.add(entry.folder);
+    });
+  }
+  const folder = shared && folders.has(peerHistoryFolder) ? peerHistoryFolder : selectedFolder;
+  return { shared, source, folders: [...folders], folder };
+}
+
 function render() {
   const { month, year } = getCurrentMonthYear();
+  const hasFamily = Boolean(family?.isActive());
+  const view = historyView();
+  const { shared, source, folder } = view;
+  renderFolderTabs(false, view);
   document.getElementById('month-name').textContent = MONTH_NAMES[profileData.language || 'en'][month - 1];
-  document.getElementById('summary-folder').textContent = folderLabel(selectedFolder);
+  document.getElementById('summary-folder').textContent = folderLabel(folder);
+  document.getElementById('entry-form-title').textContent = folder === selectedFolder
+    ? t('newExpenseTitle') : tf('newExpenseInFolder', { folder: folderLabel(selectedFolder) });
+  document.getElementById('empty-state-title').textContent = t(shared ? 'familyNoShared' : 'emptyState');
+  document.getElementById('empty-state-hint').hidden = Boolean(shared);
+  document.getElementById('receipt-title').textContent = t(hasFamily ? expenseTabTitle() : 'listHeaderTitle');
+  const sharedStatus = document.getElementById('family-shared-status');
+  sharedStatus.hidden = !shared || !family.isLoadingShared();
+  sharedStatus.textContent = sharedStatus.hidden ? '' : t('familyLoading');
 
-  const folderEntries = entries.filter((e) => e.folder === selectedFolder);
+  const timestamp = (entry) => entry.createdAt?.seconds || 0;
+  const visibleEntries = source.filter((entry) => entry.folder === folder);
+  if (shared) visibleEntries.sort((a, b) => timestamp(a) - timestamp(b));
 
-  const monthEntries = folderEntries.filter((e) => e.month === month && e.year === year);
+  const monthEntries = visibleEntries.filter((e) => e.month === month && e.year === year);
   const total = monthEntries.reduce((sum, e) => sum + e.amount, 0);
-  document.getElementById('monthly-total').textContent = formatAmount(total);
-  const limit = folderBudget(selectedFolder);
+  document.getElementById('monthly-total').textContent = hasFamily ? formatPersonalTotal(monthEntries) : formatAmount(total);
+  const limit = shared ? 0 : folderBudget(folder);
   const meter = document.getElementById('budget-meter');
   meter.hidden = !limit;
   meter.innerHTML = limit ? budgetMeterHtml(total, limit) : '';
 
-  const blocks = groupEntriesByDay(folderEntries);
+  const blocks = groupEntriesByDay(visibleEntries);
   blocks.sort((a, b) => {
     if (listSortMode === 'order') return b.maxIndex - a.maxIndex;
     if (a.year !== b.year) return b.year - a.year;
@@ -692,7 +777,7 @@ function render() {
   list.innerHTML = '';
 
   if (blocks.length === 0) {
-    emptyState.hidden = false;
+    emptyState.hidden = !sharedStatus.hidden;
     return;
   }
   emptyState.hidden = true;
@@ -706,17 +791,22 @@ function render() {
     const dayTotal = block.entries.reduce((sum, e) => sum + e.amount, 0);
     header.innerHTML = `
       <span>${escapeHtml(formatFullDate(block.day, block.month, block.year))}</span>
-      <span class="day-block-total">${formatAmount(dayTotal)}</span>
+      <span class="day-block-total">${hasFamily ? formatPersonalTotal(block.entries) : formatAmount(dayTotal)}</span>
     `;
     blockEl.appendChild(header);
 
     block.entries
       .slice()
-      .sort((a, b) => entries.indexOf(b) - entries.indexOf(a))
+      .reverse()
       .forEach((entry) => {
         const row = document.createElement('div');
         row.className = 'entry-row';
-        row.dataset.id = entry.id;
+        const mayEdit = !shared || !entry.fromPeer;
+        if (mayEdit) row.dataset.id = entry.id;
+        const detail = [
+          shared && entry.author ? tf('familyAuthor', { name: entry.author }) : '',
+          entry.note,
+        ].filter(Boolean).join(' · ');
         row.innerHTML = `
           <div class="entry-main">
             ${entry.recurringId ? `<span class="entry-recurring" title="${escapeHtml(t('recurringBadge'))}" aria-label="${escapeHtml(t('recurringBadge'))}">${ICON_REPEAT}</span>` : ''}
@@ -724,18 +814,41 @@ function render() {
             <span class="entry-store">${escapeHtml(entry.store)}</span>
             ${entry.currency && entry.currency !== (profileData.currency || DEFAULT_CURRENCY) ? `<span class="entry-currency">${escapeHtml(entry.currency)}</span>` : ''}
           </div>
-          <span class="entry-amount">${formatAmount(entry.amount)}</span>
-          <div class="entry-actions">
-            <button type="button" class="edit-btn" aria-label="${escapeHtml(t('editAria'))}" title="${escapeHtml(t('editAria'))}">${ICON_EDIT}</button>
-            <button type="button" class="delete-btn" aria-label="${escapeHtml(t('deleteAria'))}" title="${escapeHtml(t('deleteAria'))}">${ICON_DELETE}</button>
-          </div>
-          ${entry.note ? `<p class="entry-note">${escapeHtml(entry.note)}</p>` : ''}
+          <span class="entry-amount">${hasFamily ? amountFormatter(personalCurrency(entry)).format(entry.amount) : formatAmount(entry.amount)}</span>
+          ${mayEdit ? entryActionsHtml() : ''}
+          ${detail ? `<p class="entry-note${shared ? ' family-author' : ''}">${escapeHtml(detail)}</p>` : ''}
         `;
         blockEl.appendChild(row);
       });
 
     list.appendChild(blockEl);
   });
+}
+
+function entryActionsHtml() {
+  return `
+    <div class="entry-actions">
+      <button type="button" class="edit-btn" aria-label="${escapeHtml(t('editAria'))}" title="${escapeHtml(t('editAria'))}">${ICON_EDIT}</button>
+      <details class="entry-menu">
+        <summary aria-label="${escapeHtml(t('entryMore'))}" title="${escapeHtml(t('entryMore'))}">${ICON_MORE}</summary>
+        <div class="entry-menu-options">
+          <button type="button" class="entry-menu-delete" data-entry-action="delete">${escapeHtml(t('deleteButton'))}</button>
+          <button type="button" data-entry-action="duplicate">${escapeHtml(t('entryDuplicateFolder'))}</button>
+          <button type="button" data-entry-action="move">${escapeHtml(t('entryMoveFolder'))}</button>
+        </div>
+      </details>
+    </div>`;
+}
+
+function personalCurrency(entry) {
+  return /^[A-Z]{3}$/.test(entry.currency || '') ? entry.currency : profileData.currency || DEFAULT_CURRENCY;
+}
+
+function formatPersonalTotal(list) {
+  if (!list.length) return formatAmount(0);
+  const totals = sumBy(list, personalCurrency);
+  return [...totals].map(([currency, amount]) =>
+    amountFormatter(currency).format(amount) + (totals.size > 1 ? ' ' + currency : '')).join(' · ');
 }
 
 function setupSortToggle() {
@@ -835,10 +948,12 @@ function renderCalendarGrid() {
     btn.addEventListener('click', () => {
       const picked = { day, month: calCursor.month, year: calCursor.year };
       if (calendarTarget === 'period-from') {
+        periodIsAllTime = false;
         periodFrom = picked;
         updatePeriodFieldLabels();
         renderReports();
       } else if (calendarTarget === 'period-to') {
+        periodIsAllTime = false;
         periodTo = picked;
         updatePeriodFieldLabels();
         renderReports();
@@ -978,28 +1093,45 @@ async function createFolder() {
   return name;
 }
 
-function renderFolderTabs() {
+let folderTabsKey = '';
+
+function renderFolderTabs(revealSelected = false, view = historyView()) {
   const container = document.getElementById('folder-tabs');
-  container.innerHTML = '';
-
-  allFolders().forEach((name) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'folder-tab' + (name === selectedFolder ? ' selected' : '');
-    btn.textContent = folderLabel(name);
-    btn.addEventListener('click', () => switchFolder(name));
-    container.appendChild(btn);
-  });
-
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'folder-tab add-folder';
-  addBtn.textContent = `+ ${t('addFolderChip')}`;
-  addBtn.addEventListener('click', async () => {
-    const name = await createFolder();
-    if (name) switchFolder(name);
-  });
-  container.appendChild(addBtn);
+  const key = JSON.stringify([profileData.language, view.folder, view.folders]);
+  if (key !== folderTabsKey) {
+    folderTabsKey = key;
+    const scrollLeft = container.scrollLeft;
+    const focused = container.contains(document.activeElement) ? document.activeElement.dataset.folder : null;
+    const buttons = view.folders.map((name) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.folder = name;
+      btn.className = 'folder-tab' + (name === view.folder ? ' selected' : '');
+      btn.setAttribute('aria-pressed', String(name === view.folder));
+      btn.textContent = folderLabel(name);
+      btn.addEventListener('click', () => switchFolder(name));
+      return btn;
+    });
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'folder-tab add-folder';
+    addBtn.textContent = `+ ${t('addFolderChip')}`;
+    addBtn.addEventListener('click', async () => {
+      const name = await createFolder();
+      if (name) switchFolder(name);
+    });
+    container.replaceChildren(...buttons, addBtn);
+    container.scrollLeft = scrollLeft;
+    buttons.find((button) => button.dataset.folder === focused)?.focus({ preventScroll: true });
+  }
+  if (revealSelected && container.scrollWidth > container.clientWidth) {
+    const selectedTab = container.querySelector('.selected');
+    if (!selectedTab) return;
+    const selected = selectedTab.getBoundingClientRect();
+    const strip = container.getBoundingClientRect();
+    if (selected.right > strip.right) container.scrollLeft += selected.right - strip.right;
+    else if (selected.left < strip.left) container.scrollLeft += selected.left - strip.left;
+  }
 }
 
 // Settings: the standard folders, then the user's own with rename and delete.
@@ -1030,51 +1162,50 @@ function renderSettingsFolders() {
   });
 }
 
-// Changes the folder of many entries at once; Firestore takes at most 500 writes per batch.
-async function moveEntriesToFolder(fromFolder, toFolder) {
-  const ids = entries.filter((e) => e.folder === fromFolder).map((e) => e.id);
-  for (let i = 0; i < ids.length; i += 450) {
+// Keep the folder list, family access and the last batch of expenses in one commit.
+async function applyFolderChange(uid, fromFolder, renamedTo, moveTo) {
+  const matching = await getDocsFromServer(query(collection(db, 'users', uid, 'entries'), where('folder', '==', fromFolder)));
+  const matches = matching.docs.map((entry) => entry.ref);
+  const batchLimit = 450;
+  let offset = 0;
+  while (matches.length - offset > batchLimit) {
     const batch = writeBatch(db);
-    ids.slice(i, i + 450).forEach((id) => batch.update(doc(db, 'users', currentUser.uid, 'entries', id), { folder: toFolder }));
+    matches.slice(offset, offset + batchLimit).forEach((ref) => batch.update(ref, { folder: moveTo }));
     await batch.commit();
+    offset += batchLimit;
   }
+  await saveFolderChange(uid, fromFolder, renamedTo, (data) => rekeyFolderSettings(fromFolder, renamedTo, data),
+    matches.slice(offset), moveTo);
 }
 
 // Moves a folder's own stores to its new name, or drops them when toFolder is null.
-function rekeyFolderSettings(fromFolder, toFolder) {
-  const storesByFolder = { ...profileData.storesByFolder };
-  const removedDefaultStores = { ...profileData.removedDefaultStores };
-  const budgets = { ...(profileData.budgets || {}) };
+function rekeyFolderSettings(fromFolder, toFolder, data) {
+  const storesByFolder = { ...data.storesByFolder };
+  const removedDefaultStores = { ...data.removedDefaultStores };
+  const budgets = { ...data.budgets };
   [storesByFolder, removedDefaultStores, budgets].forEach((map) => {
     if (toFolder && map[fromFolder] !== undefined) map[toFolder] = map[fromFolder];
     delete map[fromFolder];
   });
-  const bankFolderRules = rekeyFolderRules(profileData.bankFolderRules, fromFolder, toFolder);
+  const bankFolderRules = rekeyFolderRules(data.bankFolderRules || {}, fromFolder, toFolder);
   return { storesByFolder, removedDefaultStores, budgets, bankFolderRules };
 }
 
 async function renameFolder(folder) {
+  const uid = currentUser?.uid;
   const name = await askName({
     title: t('renameFolderTitle'),
     label: t('folderNameLabel'),
     value: folder,
     validate: (value) => (folderNameTaken(value, folder) ? t('folderExists') : ''),
   });
-  if (!name || name === folder) return;
-  const updates = {
-    customFolders: profileData.customFolders.map((f) => (f === folder ? name : f)),
-    ...rekeyFolderSettings(folder, name),
-  };
-  profileData = { ...profileData, ...updates };
-  if (selectedFolder === folder) selectedFolder = name;
-  saveProfileFields(updates);
-  renderFolderTabs();
-  renderSettingsFolders();
-  moveEntriesToFolder(folder, name).catch((err) => console.error('[folders] rename failed:', err));
+  if (!name || name === folder || !uid || currentUser?.uid !== uid) return;
+  await changeFolder(uid, folder, name, name);
 }
 
 // Deleting a folder keeps its expenses: they move to the last standard folder ("Other").
 async function deleteFolder(folder) {
+  const uid = currentUser?.uid;
   const count = entries.filter((e) => e.folder === folder).length;
   const target = FIXED_FOLDERS[FIXED_FOLDERS.length - 1];
   const ok = await askConfirm({
@@ -1083,19 +1214,21 @@ async function deleteFolder(folder) {
     confirmLabel: t('deleteButton'),
     danger: true,
   });
-  if (!ok) return;
-  const updates = {
-    customFolders: profileData.customFolders.filter((f) => f !== folder),
-    ...rekeyFolderSettings(folder, null),
-  };
-  profileData = { ...profileData, ...updates };
-  if (selectedFolder === folder) selectedFolder = FIXED_FOLDERS[0];
-  saveProfileFields(updates);
-  renderFolderTabs();
-  refreshAllStoreSelects();
-  render();
-  renderSettingsFolders();
-  moveEntriesToFolder(folder, target).catch((err) => console.error('[folders] delete failed:', err));
+  if (!ok || !uid || currentUser?.uid !== uid) return;
+  await changeFolder(uid, folder, null, target);
+}
+
+async function changeFolder(uid, folder, renamedTo, moveTo) {
+  try {
+    const selected = selectedFolder === folder;
+    await applyFolderChange(uid, folder, renamedTo, moveTo);
+    if (selected && currentUser?.uid === uid && (selectedFolder === folder || selectedFolder === FIXED_FOLDERS[0])) {
+      switchFolder(renamedTo || FIXED_FOLDERS[0]);
+    }
+  } catch (error) {
+    console.error('[folders] update failed:', error);
+    if (currentUser?.uid === uid) showToast(t('folderChangeFailed'), 'warn');
+  }
 }
 
 // Monthly spending limits per folder: { [folder]: amount }. No entry means no limit.
@@ -1223,15 +1356,15 @@ function sumBy(list, keyFn) {
 }
 
 // Part to whole: one stacked bar of folder shares, with a legend that names every amount.
-function shareChartHtml(list) {
+function shareChartHtml(list, money = formatAmount) {
   const totals = sumBy(list, (e) => e.folder);
   const grand = [...totals.values()].reduce((a, b) => a + b, 0);
   if (!grand) return '';
-  const parts = allFolders()
+  const parts = reportFolders(list)
     .map((folder) => ({ folder, amount: totals.get(folder) || 0 }))
     .filter((part) => part.amount > 0);
   const pct = (amount) => Math.round((amount / grand) * 100);
-  const label = (part) => `${folderLabel(part.folder)}: ${formatAmount(part.amount)} (${pct(part.amount)}%)`;
+  const label = (part) => `${folderLabel(part.folder)}: ${money(part.amount)} (${pct(part.amount)}%)`;
   return `
     <section class="report-chart">
       <h3 class="report-chart-title">${escapeHtml(t('chartShareTitle'))}</h3>
@@ -1243,14 +1376,14 @@ function shareChartHtml(list) {
           <li>
             <span class="share-swatch" style="background: ${folderColor(part.folder)}" aria-hidden="true"></span>
             <span class="share-legend-name">${escapeHtml(folderLabel(part.folder))}</span>
-            <span class="share-legend-value">${formatAmount(part.amount)}, ${pct(part.amount)}%</span>
+            <span class="share-legend-value">${money(part.amount)}, ${pct(part.amount)}%</span>
           </li>`).join('')}
       </ul>
     </section>`;
 }
 
 // Change over time: spending per day of the month, or per month of the year, in one accent colour.
-function trendChartHtml(list, mode, period) {
+function trendChartHtml(list, mode, period, money = formatAmount) {
   const lang = profileData.language || 'en';
   const buckets = mode === 'month'
     ? Array.from({ length: daysInMonth(period.month, period.year) }, (_, i) => i + 1)
@@ -1272,9 +1405,9 @@ function trendChartHtml(list, mode, period) {
   return `
     <section class="report-chart">
       <h3 class="report-chart-title">${escapeHtml(t(mode === 'month' ? 'chartDaysTitle' : 'chartMonthsTitle'))}</h3>
-      <p class="trend-max">${escapeHtml(tf('chartPeak', { label: name(peak), amount: formatAmount(max) }))}</p>
-      <div class="trend-plot" role="img" aria-label="${escapeHtml(tf('chartPeak', { label: name(peak), amount: formatAmount(max) }))}">
-        ${buckets.map((b, i) => `<div class="trend-col"${values[i] ? ` data-tip="${escapeHtml(`${name(b)}: ${formatAmount(values[i])}`)}"` : ''}><span class="trend-bar" style="height: ${(values[i] / max) * 100}%"></span></div>`).join('')}
+      <p class="trend-max">${escapeHtml(tf('chartPeak', { label: name(peak), amount: money(max) }))}</p>
+      <div class="trend-plot" role="img" aria-label="${escapeHtml(tf('chartPeak', { label: name(peak), amount: money(max) }))}">
+        ${buckets.map((b, i) => `<div class="trend-col"${values[i] ? ` data-tip="${escapeHtml(`${name(b)}: ${money(values[i])}`)}"` : ''}><span class="trend-bar" style="height: ${(values[i] / max) * 100}%"></span></div>`).join('')}
       </div>
       <div class="trend-axis" aria-hidden="true">${buckets.map((b) => `<span>${tick(b)}</span>`).join('')}</div>
     </section>`;
@@ -1284,15 +1417,15 @@ const ICON_UP = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="tr
 const ICON_DOWN = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 // "+12% vs previous month"; nothing when there is no previous spending to compare with.
-function deltaHtml(current, previous, mode) {
+function deltaHtml(current, previous, mode, money = formatAmount) {
   if (!(previous > 0)) return '';
   const pct = Math.round(((current - previous) / previous) * 100);
   const value = `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct)}%`;
-  return `<small class="report-delta" title="${escapeHtml(tf('reportDeltaPrevious', { amount: formatAmount(previous) }))}">${pct >= 0 ? ICON_UP : ICON_DOWN}${escapeHtml(tf(mode === 'month' ? 'reportDeltaMonth' : 'reportDeltaYear', { value }))}</small>`;
+  return `<small class="report-delta" title="${escapeHtml(tf('reportDeltaPrevious', { amount: money(previous) }))}">${pct >= 0 ? ICON_UP : ICON_DOWN}${escapeHtml(tf(mode === 'month' ? 'reportDeltaMonth' : 'reportDeltaYear', { value }))}</small>`;
 }
 
-function grandTotalHtml(total, delta = '') {
-  return `<div class="report-grand-total"><span class="report-total-label">${escapeHtml(t('reportTotalLabel'))}</span><div class="report-total-side"><span class="gradient-text">${formatAmount(total)}</span>${delta}</div></div>`;
+function grandTotalHtml(total, delta = '', money = formatAmount) {
+  return `<div class="report-grand-total"><span class="report-total-label">${escapeHtml(t('reportTotalLabel'))}</span><div class="report-total-side"><span class="gradient-text">${escapeHtml(money(total))}</span>${delta}</div></div>`;
 }
 
 // ---------- My data: everything the user owns, as one file, or gone for good
@@ -1302,7 +1435,7 @@ function exportAllData() {
   const data = {
     app: 'TrackFinance',
     exportedAt: new Date().toISOString(),
-    account: { name: currentUser.displayName || '', email: currentUser.email || '' },
+    account: { name: profileData.displayName || currentUser.displayName || '', email: currentUser.email || '' },
     profile: profileData,
     entries: entries.map((e) => ({ ...e, createdAt: stamp(e.createdAt) })),
   };
@@ -1349,6 +1482,7 @@ async function deleteAccount() {
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
   try {
+    await family?.remove(user.uid);
     const snapshot = await getDocs(collection(db, 'users', user.uid, 'entries'));
     for (let i = 0; i < snapshot.docs.length; i += 450) {
       const batch = writeBatch(db);
@@ -1406,9 +1540,16 @@ window.addEventListener('appinstalled', () => {
 });
 
 function switchFolder(name) {
-  selectedFolder = name;
-  renderFolderTabs();
-  refreshAllStoreSelects();
+  if (allFolders().includes(name)) {
+    selectedFolder = name;
+    peerHistoryFolder = null;
+    refreshAllStoreSelects();
+  } else {
+    const view = historyView();
+    if (!view.shared || !view.folders.includes(name)) return;
+    peerHistoryFolder = name;
+  }
+  renderFolderTabs(true);
   render();
 }
 
@@ -1551,6 +1692,7 @@ function setupSidebar() {
   });
 
   document.getElementById('settings-add-folder').addEventListener('click', createFolder);
+  document.getElementById('settings-edit-name').addEventListener('click', () => editDisplayName());
   document.getElementById('settings-export-all').addEventListener('click', exportAllData);
   document.getElementById('settings-delete-account').addEventListener('click', deleteAccount);
   document.getElementById('settings-install-btn').addEventListener('click', installApp);
@@ -1826,105 +1968,183 @@ function setupAddForm() {
   });
 }
 
-const TAB_TITLES = { add: 'appTitle', reports: 'tabReports', settings: 'sidebarTitle' };
+const TAB_TITLES = { reports: 'tabReports', settings: 'sidebarTitle' };
+
+function expenseTabTitle() {
+  if (activeTab === 'family') return 'familyShared';
+  if (family?.isCombined()) return 'expensesTab';
+  return family?.isActive() ? 'familyPersonal' : 'appTitle';
+}
+
+function updateTabTitle() {
+  const title = document.getElementById('page-title');
+  title.dataset.i18n = TAB_TITLES[activeTab] || expenseTabTitle();
+  title.textContent = t(title.dataset.i18n);
+}
+
+function refreshFamilyViews() {
+  const active = family?.isActive();
+  const combined = family?.isCombined();
+  document.getElementById('tab-family').hidden = !active || combined;
+  document.body.classList.toggle('has-family-nav', Boolean(active && !combined));
+  const label = document.getElementById('personal-tab-label');
+  label.dataset.i18n = combined ? 'expensesTab' : active ? 'familyPersonal' : 'tabAdd';
+  label.textContent = t(label.dataset.i18n);
+  if (!active) {
+    reportSource = 'personal';
+    peerHistoryFolder = null;
+  }
+  updateReportSource();
+  if ((!active || combined) && activeTab === 'family') switchTab('add');
+  else updateTabTitle();
+  if (!document.getElementById('add-screen').hidden) render();
+  if (activeTab === 'reports') renderReports();
+}
 
 function switchTab(tabName) {
+  activeTab = tabName;
   document.getElementById('manage-stores-screen').hidden = true;
-  Object.keys(TAB_TITLES).forEach((name) => {
-    document.getElementById(`${name}-screen`).hidden = name !== tabName;
+  document.getElementById('add-screen').hidden = tabName !== 'add' && tabName !== 'family';
+  for (const screen of Object.keys(TAB_TITLES)) document.getElementById(`${screen}-screen`).hidden = tabName !== screen;
+  ['add', 'family', ...Object.keys(TAB_TITLES)].forEach((name) => {
     document.getElementById(`tab-${name}`).classList.toggle('selected', name === tabName);
   });
-  const title = document.getElementById('page-title');
-  title.dataset.i18n = TAB_TITLES[tabName];
-  title.textContent = t(title.dataset.i18n);
+  updateTabTitle();
+  if (tabName === 'add' || tabName === 'family') render();
 }
 
 function setupTabs() {
   document.getElementById('tab-home').addEventListener('click', showLanding);
+  document.getElementById('sidebar-home').addEventListener('click', () => {
+    closeSidebar();
+    showLanding();
+  });
   document.getElementById('tab-add').addEventListener('click', () => switchTab('add'));
   document.getElementById('tab-reports').addEventListener('click', () => switchTab('reports'));
   document.getElementById('tab-settings').addEventListener('click', () => switchTab('settings'));
-}
-
-function deleteEntry(id) {
-  deleteDoc(doc(db, 'users', currentUser.uid, 'entries', id)).catch((err) => console.error('[entries] delete failed:', err));
+  document.getElementById('tab-family').addEventListener('click', () => {
+    if (family?.isActive() && !family.isCombined()) switchTab('family');
+  });
 }
 
 // Puts a just-deleted expense back under its old id, with its original creation time.
-function restoreEntry(entry) {
-  if (!currentUser) return;
+function restoreEntry(entry, uid) {
+  if (currentUser?.uid !== uid) return;
   const { id, ...data } = entry;
   // An expense deleted right after saving may not have its server timestamp yet
   if (!data.createdAt) data.createdAt = serverTimestamp();
-  setDoc(doc(db, 'users', currentUser.uid, 'entries', id), data).catch((err) => console.error('[entries] restore failed:', err));
+  setDoc(doc(db, 'users', uid, 'entries', id), data).catch(showEntryError);
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
-// Edit every field of an entry in one form: date, folder, store and amount.
-async function editEntry(id) {
-  const entry = entries.find((e) => e.id === id);
-  if (!entry) return;
-
+async function editEntry(entry, uid) {
   const result = await openDialog({
     title: t('editEntryTitle'),
     fields: [
-      { name: 'date', label: t('dateLabel'), type: 'date', value: `${entry.year}-${pad2(entry.month)}-${pad2(entry.day)}` },
-      { name: 'folder', label: t('entryFolderLabel'), type: 'select', value: entry.folder, options: allFolders().map((f) => ({ value: f, label: folderLabel(f) })) },
       { name: 'store', label: t('periodColStore'), value: entry.store, suggestions: storesForFolder(entry.folder), maxlength: 40 },
-      { name: 'amount', label: t('periodColAmount'), value: entry.amount.toFixed(2), inputmode: 'decimal', prefix: currencySymbol() },
+      { name: 'amount', label: t('periodColAmount'), value: entry.amount.toFixed(2), inputmode: 'decimal', prefix: currencySymbol(personalCurrency(entry)) },
       { name: 'note', label: t('entryNoteLabel'), value: entry.note || '', placeholder: t('notePlaceholder'), maxlength: 200 },
     ],
     confirmLabel: t('dialogSave'),
     cancelLabel: t('dialogCancel'),
-    onChange: (name, values, controls) => {
-      if (name === 'folder') setSuggestions(controls.store, storesForFolder(values.folder));
-    },
     validate: (values) => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(values.date)) return t('entryDateInvalid');
       if (!values.store.trim()) return t('editStoreEmptyError');
       if (!(parseAmount(values.amount) > 0)) return t('entryAmountInvalid');
       return '';
     },
   });
-  if (!result) return;
-
-  const [year, month, day] = result.date.split('-').map(Number);
+  if (!result || currentUser?.uid !== uid) return;
   const store = result.store.trim();
-  const folder = allFolders().includes(result.folder) ? result.folder : entry.folder;
-  if (!storesForFolder(folder).includes(store)) {
-    addStoreToFolder(folder, store);
-    refreshAllStoreSelects();
+  await updateDoc(doc(db, 'users', uid, 'entries', entry.id), {
+    store, amount: parseAmount(result.amount), note: result.note.trim(),
+  });
+  if (currentUser?.uid === uid) addEntryStore(entry.folder, store);
+}
+
+function addEntryStore(folder, store) {
+  if (!allFolders().includes(folder) || storesForFolder(folder).includes(store)) return;
+  addStoreToFolder(folder, store);
+  refreshAllStoreSelects();
+}
+
+async function placeEntry(entry, uid, action) {
+  const folders = allFolders().filter((folder) => folder !== entry.folder);
+  if (!folders.length) return;
+  const title = t(action === 'move' ? 'entryMoveFolder' : 'entryDuplicateFolder');
+  const result = await openDialog({
+    title,
+    fields: [{ name: 'folder', label: t('entryFolderLabel'), type: 'select', value: folders[0],
+      options: folders.map((folder) => ({ value: folder, label: folderLabel(folder) })) }],
+    confirmLabel: t('dialogSave'),
+    cancelLabel: t('dialogCancel'),
+  });
+  if (!result || currentUser?.uid !== uid || !allFolders().includes(result.folder)) return;
+  const { folder } = result;
+  const latest = entries.find((record) => record.id === entry.id);
+  if (!latest || latest.folder === folder) return;
+  const own = collection(db, 'users', uid, 'entries');
+  if (action === 'duplicate') {
+    const { store, amount, note, year, month, day } = latest;
+    await addDoc(own, {
+      store, amount, note: note || '', year, month, day: day || 1, folder,
+      currency: personalCurrency(latest), createdAt: serverTimestamp(),
+    });
+  } else if (latest.source === 'bank') {
+    const batch = writeBatch(db);
+    const bankFolderRules = learnFolderRule(profileData.bankFolderRules || {}, latest.bankMerchantKey || latest.store, folder);
+    batch.update(doc(own, latest.id), { folder });
+    batch.update(doc(db, 'users', uid), { bankFolderRules });
+    await batch.commit();
+  } else {
+    await updateDoc(doc(own, latest.id), { folder });
   }
+  if (currentUser?.uid !== uid) return;
+  addEntryStore(folder, latest.store);
+  showToast(t(action === 'move' ? 'entryMoved' : 'entryDuplicated'), 'success');
+}
 
-  updateDoc(doc(db, 'users', currentUser.uid, 'entries', id), {
-    day, month, year, store, folder, amount: parseAmount(result.amount), note: result.note.trim(),
-  }).catch((err) => console.error('[entries] update failed:', err));
-
-  // Moving a bank purchase teaches the folder for that shop's future purchases.
-  if (entry.source === 'bank' && folder !== entry.folder) {
-    // Learned under the bank's merchant key (what the server matches on), not the store name the user may have edited.
-    const bankFolderRules = learnFolderRule(profileData.bankFolderRules || {}, entry.bankMerchantKey || entry.store, folder);
-    profileData = { ...profileData, bankFolderRules };
-    saveProfileFields({ bankFolderRules });
+async function removeEntry(entry, uid) {
+  await deleteDoc(doc(db, 'users', uid, 'entries', entry.id));
+  if (currentUser?.uid === uid) {
+    showToast(t('entryDeleted'), 'info', { label: t('undo'), onClick: () => restoreEntry(entry, uid) });
   }
 }
 
-document.getElementById('entries-list').addEventListener('click', (e) => {
-  const row = e.target.closest('.entry-row');
-  if (!row) return;
-  const id = row.dataset.id;
+function showEntryError(error) {
+  console.error('[entries] update failed:', error);
+  showToast(t('entryActionFailed'), 'warn');
+}
 
-  if (e.target.closest('.delete-btn')) {
-    const entry = entries.find((en) => en.id === id);
-    if (!entry) return;
-    deleteEntry(id);
-    showToast(t('entryDeleted'), 'info', { label: t('undo'), onClick: () => restoreEntry(entry) });
-  } else if (e.target.closest('.edit-btn')) {
-    editEntry(id);
+document.getElementById('entries-list').addEventListener('click', (event) => {
+  const row = event.target.closest('.entry-row[data-id]');
+  const uid = currentUser?.uid;
+  const entry = row && entries.find((record) => record.id === row.dataset.id);
+  if (!entry || !uid) return;
+  const action = event.target.closest('[data-entry-action]')?.dataset.entryAction;
+  if (action) {
+    const menu = row.querySelector('.entry-menu');
+    menu.open = false;
+    menu.querySelector('summary').focus();
+    const task = action === 'delete' ? removeEntry(entry, uid) : placeEntry(entry, uid, action);
+    task.catch(showEntryError);
+  } else if (event.target.closest('.edit-btn')) {
+    editEntry(entry, uid).catch(showEntryError);
   }
 });
 
+document.addEventListener('click', (event) => {
+  document.querySelectorAll('.entry-menu[open]').forEach((menu) => {
+    if (!menu.contains(event.target)) menu.open = false;
+  });
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const menu = document.querySelector('.entry-menu[open]');
+  if (!menu) return;
+  menu.open = false;
+  menu.querySelector('summary').focus();
+});
 function computeBreakdown(monthEntries) {
   const totals = new Map();
   monthEntries.forEach((e) => {
@@ -1936,31 +2156,64 @@ function computeBreakdown(monthEntries) {
 }
 
 function hasEntriesBefore(month, year) {
-  return entries.some((e) => e.year < year || (e.year === year && e.month < month));
+  return reportEntries().some((e) => e.year < year || (e.year === year && e.month < month));
 }
 
 let reportMode = 'month';
 let reportCursor = getCurrentMonthYear();
 let reportYearCursor = getCurrentMonthYear().year;
 
+function isSharedReport() {
+  return reportSource === 'shared' && family?.isActive();
+}
+
+function reportEntries() {
+  return isSharedReport() ? family.sharedEntries() : entries;
+}
+
+function reportFolders(list) {
+  return isSharedReport() ? [...new Set(list.map((entry) => entry.folder).filter(Boolean))] : allFolders();
+}
+
+function updateReportSource() {
+  const group = document.getElementById('report-source');
+  group.hidden = !family?.isActive();
+  group.querySelectorAll('[data-source]').forEach((button) => {
+    const selected = button.dataset.source === reportSource;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+}
+
+function reportCurrencyGroups(list) {
+  if (!isSharedReport() || !list.length) return [[null, list]];
+  const groups = new Map();
+  for (const entry of list) {
+    const code = personalCurrency(entry);
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(entry);
+  }
+  return [...groups];
+}
+
 function computeFolderEntries(list, folder) {
   return list.filter((e) => e.folder === folder);
 }
 
 function computePeriodEntries(month, year) {
-  return entries.filter((e) => e.month === month && e.year === year);
+  return reportEntries().filter((e) => e.month === month && e.year === year);
 }
 
 function computeYearEntries(year) {
-  return entries.filter((e) => e.year === year);
+  return reportEntries().filter((e) => e.year === year);
 }
 
-function renderFolderBreakdownBlock(container, listForTotals, showBudgets = false) {
+function renderFolderBreakdownBlock(container, listForTotals, showBudgets = false, money = formatAmount) {
   const grandTotal = listForTotals.reduce((sum, e) => sum + e.amount, 0);
   const cards = document.createElement('div');
   cards.className = 'folder-cards';
 
-  allFolders().forEach((folder) => {
+  reportFolders(listForTotals).forEach((folder) => {
     const folderEntries = computeFolderEntries(listForTotals, folder);
     const folderTotal = folderEntries.reduce((sum, e) => sum + e.amount, 0);
     const share = grandTotal > 0 ? Math.round((folderTotal / grandTotal) * 100) : 0;
@@ -1974,7 +2227,7 @@ function renderFolderBreakdownBlock(container, listForTotals, showBudgets = fals
         <thead>
           <tr>
             <th class="folder-report-name"><span class="share-swatch" style="background: ${folderColor(folder)}" aria-hidden="true"></span>${escapeHtml(folderLabel(folder))}</th>
-            <th class="folder-report-total">${formatAmount(folderTotal)}</th>
+            <th class="folder-report-total">${money(folderTotal)}</th>
           </tr>
         </thead>
         <tbody>
@@ -1990,7 +2243,7 @@ function renderFolderBreakdownBlock(container, listForTotals, showBudgets = fals
           ${
             breakdown.length === 0
               ? `<tr class="report-line muted"><td colspan="2">${escapeHtml(t('reportNoData'))}</td></tr>`
-              : breakdown.map((b) => `<tr class="report-line"><td>${escapeHtml(b.store)}</td><td>${formatAmount(b.amount)}</td></tr>`).join('')
+              : breakdown.map((b) => `<tr class="report-line"><td>${escapeHtml(b.store)}</td><td>${money(b.amount)}</td></tr>`).join('')
           }
         </tbody>
       </table>
@@ -2016,23 +2269,29 @@ function renderMonthOrYearReport() {
     document.getElementById('report-prev').disabled = !hasEntriesBefore(reportCursor.month, reportCursor.year);
   } else {
     document.getElementById('report-next').disabled = reportYearCursor >= curYear;
-    document.getElementById('report-prev').disabled = !entries.some((e) => e.year < reportYearCursor);
+    document.getElementById('report-prev').disabled = !reportEntries().some((e) => e.year < reportYearCursor);
   }
 
-  const total = list.reduce((sum, e) => sum + e.amount, 0);
   const prevMonth = addMonths(reportCursor.month, reportCursor.year, -1);
   const previousList = reportMode === 'month'
     ? computePeriodEntries(prevMonth.month, prevMonth.year)
     : computeYearEntries(reportYearCursor - 1);
-  const previous = previousList.reduce((sum, e) => sum + e.amount, 0);
   const period = reportMode === 'month' ? reportCursor : { year: reportYearCursor };
 
   const content = document.getElementById('report-content');
-  content.innerHTML = grandTotalHtml(total, deltaHtml(total, previous, reportMode))
-    + shareChartHtml(list)
-    + trendChartHtml(list, reportMode, period);
-
-  renderFolderBreakdownBlock(content, list, reportMode === 'month');
+  content.replaceChildren();
+  for (const [code, group] of reportCurrencyGroups(list)) {
+    const total = group.reduce((sum, e) => sum + e.amount, 0);
+    const previous = previousList.reduce((sum, e) => (code === null || personalCurrency(e) === code) ? sum + e.amount : sum, 0);
+    const money = code ? (amount) => amountFormatter(code).format(amount) + ' ' + code : formatAmount;
+    const section = document.createElement('section');
+    section.className = 'report-currency-section';
+    section.innerHTML = grandTotalHtml(total, deltaHtml(total, previous, reportMode, money), money)
+      + shareChartHtml(group, money)
+      + trendChartHtml(group, reportMode, period, money);
+    renderFolderBreakdownBlock(section, group, reportMode === 'month' && !isSharedReport(), money);
+    content.appendChild(section);
+  }
 }
 
 function stepReportPeriod(delta) {
@@ -2056,6 +2315,7 @@ function renderReports() {
   document.getElementById('report-filters').hidden = reportMode !== 'period';
 
   if (reportMode === 'period') {
+    if (periodIsAllTime) setPeriodAllTime();
     renderPeriodReport();
   } else {
     renderMonthOrYearReport();
@@ -2066,12 +2326,20 @@ function setupReports() {
   document.getElementById('report-prev').addEventListener('click', () => stepReportPeriod(-1));
   document.getElementById('report-next').addEventListener('click', () => stepReportPeriod(1));
 
-  document.querySelectorAll('.report-mode-btn').forEach((btn) => {
+  document.querySelectorAll('#report-mode-switch [data-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       reportMode = btn.dataset.mode;
-      document.querySelectorAll('.report-mode-btn').forEach((b) => b.classList.toggle('selected', b === btn));
+      document.querySelectorAll('#report-mode-switch [data-mode]').forEach((b) => b.classList.toggle('selected', b === btn));
       renderReports();
     });
+  });
+
+  document.getElementById('report-source').addEventListener('click', (event) => {
+    const source = event.target.closest('[data-source]')?.dataset.source;
+    if (!source || !family?.isActive()) return;
+    reportSource = source;
+    updateReportSource();
+    renderReports();
   });
 
   document.getElementById('period-from-btn').addEventListener('click', () => openCalendar('period-from'));
@@ -2092,6 +2360,7 @@ function defaultPeriodFrom() {
 
 let periodFrom = defaultPeriodFrom();
 let periodTo = todayDate();
+let periodIsAllTime = false;
 
 function updatePeriodFieldLabels() {
   document.getElementById('period-from-btn').textContent = formatFullDate(periodFrom.day, periodFrom.month, periodFrom.year);
@@ -2117,9 +2386,11 @@ function renderPeriodReport() {
 
   const content = document.getElementById('report-content');
   const total = matches.reduce((sum, e) => sum + e.amount, 0);
+  const shared = isSharedReport();
+  const totalHtml = grandTotalHtml(total, '', shared ? () => formatPersonalTotal(matches) : formatAmount);
 
   if (matches.length === 0) {
-    content.innerHTML = `${grandTotalHtml(total)}<p class="report-empty">${escapeHtml(t(filtering ? 'reportNoMatches' : 'reportNoDataPeriod'))}</p>`;
+    content.innerHTML = `${totalHtml}<p class="report-empty">${escapeHtml(t(filtering ? 'reportNoMatches' : 'reportNoDataPeriod'))}</p>`;
     return;
   }
 
@@ -2129,19 +2400,22 @@ function renderPeriodReport() {
       <td>${e.day} ${MONTH_NAMES[lang][e.month - 1]} ${e.year}</td>
       <td>${escapeHtml(folderLabel(e.folder))}</td>
       <td>${escapeHtml(e.store)}${e.note ? `<span class="period-note">${escapeHtml(e.note)}</span>` : ''}</td>
-      <td>${formatAmount(e.amount)}</td>
+      ${shared ? `<td>${escapeHtml(e.author)}</td>` : ''}
+      <td>${shared ? amountFormatter(personalCurrency(e)).format(e.amount) + ' ' + personalCurrency(e) : formatAmount(e.amount)}</td>
     </tr>
   `).join('');
 
   // A real <thead> is repeated by the browser on every printed page of a long table.
   content.innerHTML = `
-    ${grandTotalHtml(total)}
+    ${totalHtml}
     <p class="report-count">${escapeHtml(tf('reportFound', { count: matches.length }))}</p>
-    ${shareChartHtml(matches)}
+    ${reportCurrencyGroups(matches).map(([code, list]) =>
+      shareChartHtml(list, code ? (amount) => amountFormatter(code).format(amount) + ' ' + code : formatAmount)).join('')}
     <table class="period-table">
       <thead>
         <tr>
-          <th>${escapeHtml(t('periodColDate'))}</th><th>${escapeHtml(t('periodColFolder'))}</th><th>${escapeHtml(t('periodColStore'))}</th><th>${escapeHtml(t('periodColAmount'))}</th>
+          <th>${escapeHtml(t('periodColDate'))}</th><th>${escapeHtml(t('periodColFolder'))}</th><th>${escapeHtml(t('periodColStore'))}</th>
+          ${shared ? `<th>${escapeHtml(t('reportColAuthor'))}</th>` : ''}<th>${escapeHtml(t('periodColAmount'))}</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
@@ -2175,29 +2449,31 @@ function entryMatchesFilters(e) {
 function periodMatches() {
   const from = dateValue(periodFrom);
   const to = dateValue(periodTo);
-  return entries.filter((e) => { const v = dateValue(e); return v >= from && v <= to && entryMatchesFilters(e); });
+  return reportEntries().filter((e) => { const v = dateValue(e); return v >= from && v <= to && entryMatchesFilters(e); });
 }
 
 function renderFilterFolderOptions() {
   const select = document.getElementById('filter-folder');
   const current = reportFilters.folder;
+  const folders = reportFolders(reportEntries());
   select.innerHTML = [`<option value="">${escapeHtml(t('filterAllFolders'))}</option>`]
-    .concat(allFolders().map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(folderLabel(f))}</option>`))
+    .concat(folders.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(folderLabel(f))}</option>`))
     .join('');
-  select.value = allFolders().includes(current) ? current : '';
+  select.value = folders.includes(current) ? current : '';
   if (select.value !== current) reportFilters.folder = select.value;
 }
 
 // The whole history: from the earliest entry up to today.
 function setPeriodAllTime() {
-  const earliest = entries.reduce((min, e) => (min && dateValue(min) <= dateValue(e) ? min : e), null);
+  periodIsAllTime = true;
+  const earliest = reportEntries().reduce((min, e) => (min && dateValue(min) <= dateValue(e) ? min : e), null);
   periodFrom = earliest ? { day: earliest.day, month: earliest.month, year: earliest.year } : todayDate();
   periodTo = todayDate();
 }
 
 function setReportMode(mode) {
   reportMode = mode;
-  document.querySelectorAll('.report-mode-btn').forEach((b) => b.classList.toggle('selected', b.dataset.mode === mode));
+  document.querySelectorAll('#report-mode-switch [data-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.mode === mode));
 }
 
 function setupFilters() {
@@ -2223,6 +2499,8 @@ function setupFilters() {
   });
   // From the expense list: open the search over the whole history
   document.getElementById('list-search-btn').addEventListener('click', () => {
+    reportSource = activeTab === 'family' || family?.isCombined() ? 'shared' : 'personal';
+    updateReportSource();
     switchTab('reports');
     setReportMode('period');
     setPeriodAllTime();
@@ -2244,14 +2522,18 @@ function reportEntriesForExport() {
 }
 
 function exportFileStem() {
-  if (reportMode === 'month') return `trackfinance-${ymKey(reportCursor.year, reportCursor.month)}`;
-  if (reportMode === 'year') return `trackfinance-${reportYearCursor}`;
+  const prefix = isSharedReport() ? 'trackfinance-shared' : 'trackfinance';
+  if (reportMode === 'month') return `${prefix}-${ymKey(reportCursor.year, reportCursor.month)}`;
+  if (reportMode === 'year') return `${prefix}-${reportYearCursor}`;
   const iso = (d) => `${d.year}-${pad2(d.month)}-${pad2(d.day)}`;
-  return `trackfinance-${iso(periodFrom)}_${iso(periodTo)}`;
+  return `${prefix}-${iso(periodFrom)}_${iso(periodTo)}`;
 }
 
-function exportHeaders() {
-  return [t('periodColDate'), t('periodColFolder'), t('periodColStore'), t('periodColAmount'), t('exportColCurrency'), t('entryNoteLabel'), t('recurringBadge')];
+function exportHeaders(shared) {
+  const headers = [t('periodColDate'), t('periodColFolder'), t('periodColStore'), t('periodColAmount'),
+    t('exportColCurrency'), t('entryNoteLabel'), t('recurringBadge')];
+  if (shared) headers.push(t('reportColAuthor'));
+  return headers;
 }
 
 function downloadBlob(blob, name) {
@@ -2274,11 +2556,16 @@ function buildCsv(list) {
     const text = String(v ?? '');
     return text.includes(sep) || /["\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
+  const csvText = (text) => /^[\s]*[=+@-]/.test(text || '') ? "'" + text : text;
   const amount = (n) => (comma ? n.toFixed(2) : n.toFixed(2).replace('.', ','));
   const currency = profileData.currency || DEFAULT_CURRENCY;
-  const lines = [exportHeaders()].concat(list.map((e) => [
-    `${e.year}-${pad2(e.month)}-${pad2(e.day)}`, folderLabel(e.folder), e.store, amount(e.amount), currency, e.note || '', e.recurringId ? t('exportYes') : '',
-  ]));
+  const shared = isSharedReport();
+  const lines = [exportHeaders(shared)].concat(list.map((e) => {
+    const row = [`${e.year}-${pad2(e.month)}-${pad2(e.day)}`, csvText(folderLabel(e.folder)), csvText(e.store), amount(e.amount),
+      shared ? personalCurrency(e) : currency, csvText(e.note || ''), e.recurringId ? t('exportYes') : ''];
+    if (shared) row.push(csvText(e.author));
+    return row;
+  }));
   return `\ufeff${lines.map((row) => row.map(cell).join(sep)).join('\r\n')}\r\n`;
 }
 
@@ -2303,15 +2590,20 @@ function excelDateSerial(e) {
 
 // A real workbook: dates as dates, amounts as numbers, and a total row at the bottom.
 async function exportXlsx(list) {
-  const XLSX = await loadXlsx();
+  const shared = isSharedReport();
+  const stem = exportFileStem();
   const currency = profileData.currency || DEFAULT_CURRENCY;
   // "/" is Excel's date separator placeholder: Ukrainian and Russian Excel show it as "."
   const dateFormat = profileData.language === 'en' ? 'yyyy-mm-dd' : 'dd/mm/yyyy';
-  const rows = [exportHeaders()].concat(list.map((e) => [
-    excelDateSerial(e), folderLabel(e.folder), e.store, e.amount, currency, e.note || '', e.recurringId ? t('exportYes') : '',
-  ]));
-  const total = list.reduce((sum, e) => sum + e.amount, 0);
-  rows.push([], ['', '', t('reportTotalLabel'), total, currency]);
+  const rows = [exportHeaders(shared)].concat(list.map((e) => {
+    const row = [excelDateSerial(e), folderLabel(e.folder), e.store, e.amount,
+      shared ? personalCurrency(e) : currency, e.note || '', e.recurringId ? t('exportYes') : ''];
+    if (shared) row.push(e.author);
+    return row;
+  }));
+  const totals = sumBy(list, shared ? personalCurrency : () => currency);
+  rows.push([], ...[...totals].map(([code, total]) => ['', '', t('reportTotalLabel'), total, code]));
+  const XLSX = await loadXlsx();
   const sheet = XLSX.utils.aoa_to_sheet(rows);
   for (let r = 1; r <= list.length; r += 1) {
     const dateCell = sheet[XLSX.utils.encode_cell({ r, c: 0 })];
@@ -2319,13 +2611,15 @@ async function exportXlsx(list) {
     const amountCell = sheet[XLSX.utils.encode_cell({ r, c: 3 })];
     if (amountCell) amountCell.z = '#,##0.00';
   }
-  const totalCell = sheet[XLSX.utils.encode_cell({ r: list.length + 2, c: 3 })];
-  if (totalCell) totalCell.z = '#,##0.00';
-  sheet['!cols'] = [{ wch: 12 }, { wch: 22 }, { wch: 24 }, { wch: 12 }, { wch: 9 }, { wch: 32 }, { wch: 18 }];
+  for (let i = 0; i < totals.size; i++) {
+    const cell = sheet[XLSX.utils.encode_cell({ r: list.length + 2 + i, c: 3 })];
+    if (cell) cell.z = '#,##0.00';
+  }
+  sheet['!cols'] = [12, 22, 24, 12, 9, 32, 18, ...(shared ? [22] : [])].map((wch) => ({ wch }));
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, t('tabReports').slice(0, 31));
   const data = XLSX.write(book, { bookType: 'xlsx', type: 'array' });
-  downloadBlob(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${exportFileStem()}.xlsx`);
+  downloadBlob(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${stem}.xlsx`);
 }
 
 async function runExport(kind) {
@@ -2383,6 +2677,19 @@ function runSetup(name, fn) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  runSetup('setupFamily', () => {
+    family = setupFamily({
+      t, tf, folderLabel,
+      entries: () => entries,
+      folders: allFolders,
+      displayName: () => profileData.displayName ?? (currentUser ? automaticName(currentUser) : ''),
+      currency: () => profileData.currency || DEFAULT_CURRENCY,
+      navigate: switchTab,
+      onChange: refreshFamilyViews,
+      confirm: (title, message) => askConfirm({ title: t(title), message: t(message), confirmLabel: t(title) }),
+      toast: showToast,
+    });
+  });
   runSetup('applyTranslations', applyTranslations);
   runSetup('applyTheme', applyTheme);
   runSetup('showLanding', showLanding);
