@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
   <!-- Fonts for the selectable styles; browsers only download the faces a page actually uses -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Geologica:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Unbounded:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=42">
+  <link rel="stylesheet" href="styles.css?v=43">
   <link rel="stylesheet" href="themes.css?v=6">
   <link rel="stylesheet" href="landing.css?v=8">
 </head>
@@ -62,7 +62,6 @@
       </div>
     </div>
 
-    <button type="button" id="sidebar-home" class="settings-action sidebar-home" data-i18n="sidebarHomeLink">Головна</button>
     <button type="button" id="sign-out-btn" class="sidebar-signout" hidden data-i18n="signOutButton">Вийти</button>
   </aside>
 
@@ -382,9 +381,10 @@
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span id="personal-tab-label" data-i18n="tabAdd">Додати</span>
       </button>
-      <button type="button" id="tab-family" class="tab-btn" hidden>
+      <button type="button" id="tab-family" class="tab-btn" aria-label="Загальні витрати" data-i18n-aria-label="familyShared" hidden>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 19v-2a3 3 0 0 1 3-3h2a3 3 0 0 1 3 3v2m2-5a3 3 0 0 1 4 3v2M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm3-3a3 3 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <span data-i18n="familyShared">Загальні витрати</span>
+        <span class="family-tab-label" data-i18n="familySharedTab">Загальні
+витрати</span>
       </button>
     </div>
     <button type="button" id="tab-reports" class="tab-btn">
@@ -639,7 +639,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=51"></script>
+  <script type="module" src="app.js?v=52"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));

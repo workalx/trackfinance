@@ -7,8 +7,8 @@ import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
   getDocsFromServer, where,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=7';
-import { setupFamily } from './family.js?v=3';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=8';
+import { setupFamily } from './family.js?v=4';
 import { inviteId, normalizeDisplayName, saveDisplayName, saveFolderChange, DISPLAY_NAME_LIMIT } from './family-data.js?v=3';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
 import { setReceiptLines } from './landing-hero.js?v=1';
@@ -749,8 +749,10 @@ function render() {
   document.getElementById('empty-state-hint').hidden = Boolean(shared);
   document.getElementById('receipt-title').textContent = t(hasFamily ? expenseTabTitle() : 'listHeaderTitle');
   const sharedStatus = document.getElementById('family-shared-status');
-  sharedStatus.hidden = !shared || !family.isLoadingShared();
-  sharedStatus.textContent = sharedStatus.hidden ? '' : t('familyLoading');
+  const denied = shared && FIXED_FOLDERS.includes(folder) && family.peerFolderAccess(folder) === false;
+  const status = denied ? 'familyFolderNoAccess' : shared && family.isLoadingShared() ? 'familyLoading' : '';
+  sharedStatus.hidden = !status;
+  sharedStatus.textContent = status ? t(status) : '';
 
   const timestamp = (entry) => entry.createdAt?.seconds || 0;
   const visibleEntries = source.filter((entry) => entry.folder === folder);
@@ -2015,10 +2017,6 @@ function switchTab(tabName) {
 
 function setupTabs() {
   document.getElementById('tab-home').addEventListener('click', showLanding);
-  document.getElementById('sidebar-home').addEventListener('click', () => {
-    closeSidebar();
-    showLanding();
-  });
   document.getElementById('tab-add').addEventListener('click', () => switchTab('add'));
   document.getElementById('tab-reports').addEventListener('click', () => switchTab('reports'));
   document.getElementById('tab-settings').addEventListener('click', () => switchTab('settings'));
