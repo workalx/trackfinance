@@ -10,6 +10,93 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == 'd7RZJ76809h32DrzeVdnaNUK79D2';
     }
 
+    function familyPath(id) {
+      return /databases/$(database)/documents/families/$(id);
+    }
+
+    function linkPath(uid) {
+      return /databases/$(database)/documents/familyLinks/$(uid);
+    }
+
+    function isFamilyMember(data, uid) {
+      return uid == data.hostUid || uid == data.guestUid;
+    }
+
+    function isActivePair(id, ownerUid) {
+      let family = get(familyPath(id)).data;
+      return request.auth != null
+        && family.guestUid != null
+        && isFamilyMember(family, ownerUid)
+        && isFamilyMember(family, request.auth.uid);
+    }
+
+    function canReadFamilyEntry(uid, entryId, listing) {
+      let sharing = get(linkPath(uid)).data;
+      return isActivePair(sharing.familyId, uid)
+        && (sharing.mode == 'all'
+          || (!listing && sharing.mode == 'selected' && entryId in sharing.selectedIds)
+          || (sharing.mode == 'folders' && resource.data.folder in sharing.selectedFolders));
+    }
+
+    function inviteOpen(data) {
+      return data.guestUid == null && request.time < data.createdAt + duration.value(7, 'd');
+    }
+
+    function linkedAfter(uid, familyId) {
+      return getAfter(linkPath(uid)).data.familyId == familyId;
+    }
+
+    match /families/{id} {
+      allow get: if request.auth != null
+        && (isFamilyMember(resource.data, request.auth.uid) || inviteOpen(resource.data));
+
+      allow create: if request.auth != null && id.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.data.keys().hasOnly(['hostUid', 'guestUid', 'createdAt'])
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.guestUid == null
+        && request.resource.data.createdAt == request.time
+        && linkedAfter(request.auth.uid, id);
+
+      allow update: if request.auth != null && inviteOpen(resource.data)
+        && request.auth.uid != resource.data.hostUid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['guestUid'])
+        && request.resource.data.guestUid == request.auth.uid
+        && linkedAfter(request.auth.uid, id);
+
+      allow delete: if request.auth != null && isFamilyMember(resource.data, request.auth.uid)
+        && !existsAfter(linkPath(resource.data.hostUid))
+        && (resource.data.guestUid == null || !existsAfter(linkPath(resource.data.guestUid)));
+    }
+
+    function validSharing(data) {
+      return data.keys().hasOnly(['familyId', 'mode', 'selectedIds', 'selectedFolders', 'currency', 'displayName'])
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 60))
+        && data.mode in ['private', 'selected', 'all', 'folders']
+        && data.currency in ['UAH', 'USD', 'EUR', 'PLN', 'GBP', 'CAD']
+        && data.selectedIds is list && data.selectedIds.size() <= 1000
+        && (data.mode == 'selected' || data.selectedIds.size() == 0)
+        && (data.mode != 'folders' || 'selectedFolders' in data)
+        && (!('selectedFolders' in data) || (data.selectedFolders is list
+          && data.selectedFolders.size() <= 1000
+          && (data.mode == 'folders' || data.selectedFolders.size() == 0)));
+    }
+
+    match /familyLinks/{uid} {
+      allow get: if isOwner(uid) || isActivePair(resource.data.familyId, uid);
+
+      allow create: if isOwner(uid) && validSharing(request.resource.data)
+        && request.resource.data.mode == 'private'
+        && isFamilyMember(getAfter(familyPath(request.resource.data.familyId)).data, uid);
+
+      allow update: if isOwner(uid) && validSharing(request.resource.data)
+        && request.resource.data.familyId == resource.data.familyId
+        && isFamilyMember(get(familyPath(resource.data.familyId)).data, uid);
+
+      allow delete: if request.auth != null
+        && isFamilyMember(get(familyPath(resource.data.familyId)).data, request.auth.uid)
+        && !existsAfter(familyPath(resource.data.familyId));
+    }
+
     match /users/{uid} {
       allow read, write: if isOwner(uid);
       // The Worker reads folder rules and adds new shops to the store lists, nothing else on the profile.
@@ -19,6 +106,8 @@ service cloud.firestore {
 
       match /entries/{entryId} {
         allow read, write: if isOwner(uid) || isBankSync();
+        allow get: if request.auth != null && canReadFamilyEntry(uid, entryId, false);
+        allow list: if request.auth != null && canReadFamilyEntry(uid, '', true);
       }
 
       // Written only by the Worker; the app just shows them.

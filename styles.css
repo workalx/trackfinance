@@ -164,13 +164,16 @@ main { padding: 1rem; }
 .folder-tabs {
   display: flex;
   gap: 0.5rem;
-  overflow-x: auto;
-  margin: 0 -1rem 1rem;
-  padding: 0 1rem 0.125rem;
-  scrollbar-width: none;
+  overflow: auto hidden;
+  overscroll-behavior-inline: contain;
+  max-width: 100%;
+  margin: 0 0 1rem;
+  padding: 0.125rem 0.125rem 0.375rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
-.folder-tabs::-webkit-scrollbar { display: none; }
+.new-expense-folder-label { margin: 0 0 0.375rem; color: var(--text-muted); font-size: 0.8125rem; }
 
 .folder-tab {
   flex: 0 0 auto;
@@ -518,7 +521,7 @@ main { padding: 1rem; }
   font-size: 0.9375rem;
 }
 
-.entry-actions button {
+.entry-actions > button, .entry-menu > summary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -531,8 +534,39 @@ main { padding: 1rem; }
   color: var(--text-muted);
 }
 
-.entry-actions .edit-btn:hover { background: var(--accent-soft); color: var(--accent); }
-.entry-actions .delete-btn:hover { background: var(--danger-soft); color: var(--danger); }
+.entry-actions .edit-btn:hover, .entry-menu > summary:hover, .entry-menu[open] > summary {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.entry-menu { position: relative; }
+.entry-menu > summary { cursor: pointer; list-style: none; }
+.entry-menu > summary::-webkit-details-marker { display: none; }
+.entry-menu-options {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  z-index: 45;
+  min-width: min(14rem, 80vw);
+  padding: 0.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+.entry-menu-options button {
+  display: block;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+}
+.entry-menu-options button:hover, .entry-menu-options button:focus-visible { background: var(--surface-2); }
+.entry-menu-options .entry-menu-delete { color: var(--danger); }
+.family-author { color: var(--text); }
 
 .empty-state {
   text-align: center;
@@ -838,7 +872,8 @@ main { padding: 1rem; }
   background: var(--surface);
 }
 
-.rail-brand { display: none; }
+.rail-brand, .sidebar-home { display: none; }
+.expense-tabs { display: contents; }
 
 .tab-btn {
   flex: 1;
@@ -871,6 +906,32 @@ main { padding: 1rem; }
 
 .tab-btn.selected { color: var(--accent); }
 .tab-btn.selected svg { background: var(--accent-soft); }
+
+@media (width < 960px) {
+  .has-family-nav .tab-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .has-family-nav #tab-home { display: none; }
+  .has-family-nav .sidebar-home { display: block; margin-bottom: 0.75rem; }
+
+  .has-family-nav .tab-bar .tab-btn {
+    min-width: 0;
+    min-height: 3rem;
+    padding: 0.25rem 0.125rem;
+    font-size: 0.6875rem;
+  }
+
+  .has-family-nav .tab-bar .tab-btn span {
+    min-height: 2lh;
+    line-height: 1.15;
+    text-align: center;
+    white-space: normal;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+}
 
 /* Sidebar drawer (mobile) */
 #sidebar-backdrop {
@@ -1393,6 +1454,39 @@ main { padding: 1rem; }
 .settings-action-danger:hover { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 
 .settings-data-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.family-section, #family-controls, #family-sharing, #family-invitation {
+  display: grid;
+  gap: 0.75rem;
+}
+.family-section > button, #family-controls > button, #family-save { justify-self: start; }
+.family-section p { margin: 0; }
+.family-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+#family-join { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.875rem; }
+#family-join > p { margin-bottom: 0.625rem; }
+#family-invite-link {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.family-rule { min-width: 0; margin: 0; padding: 0; border: 0; }
+.family-rule legend { padding: 0; margin-bottom: 0.5rem; font-weight: 600; }
+.family-folder-choice { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0; overflow-wrap: anywhere; }
+.family-folder-choice input { flex: none; accent-color: var(--accent); }
+#family-folder-list { padding-left: 1.375rem; max-height: min(24rem, 50dvh); overflow-y: auto; }
+.family-signin-hint { color: var(--stage-text); font-weight: 600; }
+#family-shared-status:empty { display: none; }
+.report-source { margin-bottom: 0.875rem; }
+.report-currency-section + .report-currency-section { margin-top: 1.5rem; }
 
 .settings-legal {
   display: flex;
@@ -2659,7 +2753,7 @@ main { padding: 1rem; }
 /* Tablet */
 @media (min-width: 640px) {
   main { max-width: 640px; margin: 0 auto; padding: 1.5rem 1.5rem 2rem; }
-  .folder-tabs { margin: 0 0 1.25rem; padding: 0; flex-wrap: wrap; overflow: visible; }
+  .folder-tabs { margin-bottom: 1.25rem; }
   .folder-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .report-mode-switch { flex: 0 0 auto; min-width: 18rem; }
   .report-period-pickers { flex: 1 1 auto; }
@@ -2668,6 +2762,7 @@ main { padding: 1rem; }
 /* Desktop: persistent left rail with navigation and settings */
 @media (min-width: 960px) {
   body { padding: 0 0 0 var(--rail-w); }
+  body.has-family-nav { --rail-nav-h: 20.5rem; }
 
   .tab-bar {
     top: 0;
@@ -2743,7 +2838,7 @@ main { padding: 1rem; }
 
   main { max-width: 760px; margin: 0; padding: 1rem 2.5rem 3rem; }
 
-  .folder-tabs { margin-bottom: 1.5rem; }
+  .folder-tabs { margin-bottom: 1.5rem; padding: 0; flex-wrap: wrap; overflow: visible; }
 
   .add-layout { gap: 1.5rem; }
 
@@ -2752,7 +2847,7 @@ main { padding: 1rem; }
   .monthly-total { font-size: 2.75rem; }
 
   .entry-actions { opacity: 0.35; transition: opacity 150ms ease-out; }
-  .entry-row:hover .entry-actions, .entry-actions:focus-within { opacity: 1; }
+  .entry-row:hover .entry-actions, .entry-actions:focus-within, .entry-actions:has(.entry-menu[open]) { opacity: 1; }
 
   .report-toolbar { gap: 1rem; }
   .report-mode-switch { flex: 0 0 auto; }
@@ -2908,7 +3003,7 @@ main { padding: 1rem; }
 
 /* Print: only the report */
 @media print {
-  .tab-bar, #add-screen, #manage-stores-screen, #calendar-backdrop, .report-toolbar,
+  .tab-bar, #add-screen, #manage-stores-screen, #calendar-backdrop, .report-toolbar, .report-source,
   .app-header, #sidebar, #sidebar-backdrop, #tour, #onboarding-lang, #landing-screen {
     display: none !important;
   }
