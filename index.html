@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
   <!-- Fonts for the selectable styles; browsers only download the faces a page actually uses -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600;700&family=Geologica:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Unbounded:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=43">
+  <link rel="stylesheet" href="styles.css?v=44">
   <link rel="stylesheet" href="themes.css?v=6">
   <link rel="stylesheet" href="landing.css?v=8">
 </head>
@@ -343,6 +343,7 @@
           <h2 id="settings-tour-title" class="panel-title" data-i18n="settingsTourTitle">Інструктаж</h2>
           <p class="settings-hint" data-i18n="settingsTourText">Короткий огляд основних функцій застосунку.</p>
           <button type="button" id="settings-tour-btn" class="settings-action" data-i18n="sidebarTourButton">Показати інструктаж знову</button>
+          <button type="button" id="settings-guide-btn" class="settings-action" data-i18n="guideOpen"></button>
         </section>
 
         <section class="panel settings-card" aria-labelledby="settings-install-title">
@@ -610,6 +611,16 @@
     </div>
   </div>
 
+  <dialog id="user-guide" aria-labelledby="user-guide-title">
+    <div class="guide-header">
+      <h2 id="user-guide-title" data-i18n="guideTitle"></h2>
+      <form method="dialog">
+        <button type="submit" class="settings-action" data-i18n="calendarClose" autofocus></button>
+      </form>
+    </div>
+    <div id="guide-sections"></div>
+  </dialog>
+
   <div id="onboarding-lang" class="onboarding-overlay" hidden>
     <div class="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-lang-title">
       <h2 id="onboarding-lang-title">Welcome to TrackFinance!</h2>
@@ -624,7 +635,7 @@
 
   <div id="tour" hidden>
     <div id="tour-spotlight"></div>
-    <div id="tour-tooltip" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+    <div id="tour-tooltip" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-progress tour-text">
       <p id="tour-progress" class="tour-progress"></p>
       <h3 id="tour-title"></h3>
       <p id="tour-text"></p>
@@ -639,7 +650,7 @@
   <!-- Animation library for the home page; the page works without it -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
-  <script type="module" src="app.js?v=52"></script>
+  <script type="module" src="app.js?v=53"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
