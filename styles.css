@@ -2926,6 +2926,39 @@ main { padding: 1rem; }
   border-color: var(--accent);
 }
 
+#user-guide {
+  width: min(44rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+#user-guide::backdrop { background: rgba(18, 17, 25, 0.6); }
+
+.guide-header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.guide-header h2 { margin: 0; font-size: 1.125rem; }
+.guide-header .settings-action { margin: 0; }
+#guide-sections { padding: 0 1rem 0.75rem; }
+#guide-sections details + details { border-top: 1px solid var(--line); }
+#guide-sections summary { padding: 0.875rem 0; font-weight: 700; cursor: pointer; }
+#guide-sections p { margin: 0 0 0.875rem; line-height: 1.55; }
+#settings-guide-btn { margin-top: 0.5rem; }
+
 #tour {
   position: fixed;
   inset: 0;
@@ -2950,6 +2983,8 @@ main { padding: 1rem; }
   position: fixed;
   width: calc(100% - 2rem);
   max-width: 360px;
+  max-height: calc(100% - 2rem);
+  overflow: auto;
   padding: 1.125rem 1.125rem 0.875rem;
   background: var(--surface);
   color: var(--text);
@@ -2969,6 +3004,7 @@ main { padding: 1rem; }
 
 .tour-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
@@ -3006,7 +3042,7 @@ main { padding: 1rem; }
 /* Print: only the report */
 @media print {
   .tab-bar, #add-screen, #manage-stores-screen, #calendar-backdrop, .report-toolbar, .report-source,
-  .app-header, #sidebar, #sidebar-backdrop, #tour, #onboarding-lang, #landing-screen {
+  .app-header, #sidebar, #sidebar-backdrop, #tour, #onboarding-lang, #user-guide, #landing-screen {
     display: none !important;
   }
   body { background: #ffffff; color: #1d1b2c; padding: 0; }

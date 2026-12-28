@@ -7,7 +7,7 @@ import {
   collection, doc, query, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, setDoc, serverTimestamp, writeBatch, getDocs,
   getDocsFromServer, where,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=8';
+import { translations, MONTH_NAMES, MONTH_NAMES_GENITIVE, FIXED_FOLDER_LABELS } from './i18n.js?v=9';
 import { setupFamily } from './family.js?v=4';
 import { inviteId, normalizeDisplayName, saveDisplayName, saveFolderChange, DISPLAY_NAME_LIMIT } from './family-data.js?v=3';
 import { playLandingMotion, refreshLandingMotion, stopLandingMotion, isLandingMotionRunning } from './landing-motion.js?v=7';
@@ -108,7 +108,8 @@ function stopDataSubscriptions() {
   if (entriesUnsub) { entriesUnsub(); entriesUnsub = null; }
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   stopBankSubscriptions();
-  finishOnboarding();
+  finishOnboarding({ restore: false });
+  document.getElementById('user-guide').close();
   automaticNameUid = '';
   entries = [];
   profileData = visitorProfile();
@@ -1687,7 +1688,8 @@ function setupSidebar() {
     openManageStores();
   });
 
-  document.getElementById('settings-tour-btn').addEventListener('click', startOnboarding);
+  document.getElementById('settings-tour-btn').addEventListener('click', () => startOnboarding(true));
+  document.getElementById('settings-guide-btn').addEventListener('click', openUserGuide);
 
   document.querySelectorAll('[data-currency-choice]').forEach((btn) => {
     btn.addEventListener('click', () => setCurrency(btn.dataset.currencyChoice));
@@ -1711,34 +1713,75 @@ function setLanguage(lang) {
   saveProfileFields({ language: lang });
 }
 
-// Onboarding: an English language picker, then a spotlight tour over the add screen.
+const GUIDE_SECTIONS = [
+  ['Record', 3], ['Manage', 3], ['Budgets', 2], ['Banks', 3], ['Reports', 3],
+  ['FamilyInvite', 2], ['FamilySharing', 3], ['FamilyViews', 3], ['Preferences', 3], ['Data', 2],
+];
+
+function openUserGuide() {
+  const sections = GUIDE_SECTIONS.map(([key, count]) => {
+    const section = document.createElement('details');
+    const title = document.createElement('summary');
+    title.dataset.i18n = `guide${key}Title`;
+    title.textContent = t(title.dataset.i18n);
+    section.append(title);
+    for (let index = 1; index <= count; index += 1) {
+      const paragraph = document.createElement('p');
+      paragraph.dataset.i18n = `guide${key}${index}`;
+      paragraph.textContent = t(paragraph.dataset.i18n);
+      section.append(paragraph);
+    }
+    return section;
+  });
+  const guide = document.getElementById('user-guide');
+  guide.scrollTop = 0;
+  document.getElementById('guide-sections').replaceChildren(...sections);
+  guide.showModal();
+}
+
 const TOUR_STEPS = [
-  { targets: ['#folder-tabs'], key: 'tourFolders' },
-  { targets: ['.month-summary'], key: 'tourTotal' },
-  { targets: ['#date-field-btn'], key: 'tourDate' },
-  { targets: ['#add-rows .add-row'], key: 'tourRow' },
-  { targets: ['.add-actions'], key: 'tourSave' },
-  { targets: ['.list-header'], key: 'tourList' },
-  { targets: ['#tab-reports'], key: 'tourReports' },
-  { targets: ['#tab-settings'], key: 'tourMenu' },
-  { targets: [], key: 'tourFinish' },
+  { tab: 'add', target: '#folder-tabs', key: 'tourFolders' },
+  { tab: 'add', target: '#date-field-btn', key: 'tourDate' },
+  { tab: 'add', target: '#add-rows .add-row', key: 'tourRow' },
+  { tab: 'add', target: '.add-actions', key: 'tourSave' },
+  { tab: 'add', target: '#add-screen .list-header', key: 'tourList' },
+  { tab: 'add', target: '#list-search-btn', key: 'tourSearch' },
+  { tab: 'add', target: '#monthly-total', key: 'tourTotal' },
+  { tab: 'reports', target: '#report-mode-switch', key: 'tourReports' },
+  { tab: 'reports', target: '.report-actions', key: 'tourExport' },
+  { tab: 'settings', target: '#settings-budgets-title', key: 'tourBudget' },
+  { tab: 'settings', target: '#settings-banks-title', key: 'tourBank' },
+  { tab: 'settings', target: '#family-manage', key: 'tourFamily' },
+  { tab: 'settings', target: '#settings-lang-title', key: 'tourMenu' },
+  { tab: 'settings', target: '#settings-guide-btn', key: 'tourFinish' },
 ];
 const TOUR_GAP = 12;
 const TOUR_PAD = 6;
 
 let onboardingActive = false;
+let tourReplay = false;
 
 function tourTarget(step) {
-  return step.targets
-    .map((selector) => document.querySelector(selector))
-    .find((el) => el && el.getClientRects().length > 0) || null;
+  const target = document.querySelector(step.target);
+  return target?.getClientRects().length && getComputedStyle(target).visibility === 'visible' ? target : null;
 }
 let tourIndex = 0;
 
-function startOnboarding() {
+function setTourInert(inert) {
+  document.querySelectorAll('main, #app-header, .tab-bar, #sidebar, #landing-screen, #toast')
+    .forEach((element) => { element.inert = inert; });
+}
+
+function startOnboarding(replay = false) {
   if (onboardingActive) return;
   onboardingActive = true;
+  tourReplay = replay;
   switchTab('add');
+  setTourInert(true);
+  if (replay) {
+    startTour();
+    return;
+  }
   document.getElementById('onboarding-lang').hidden = false;
   document.querySelector('.onboarding-lang-btn').focus();
 }
@@ -1750,11 +1793,17 @@ function startTour() {
   showTourStep();
 }
 
-function finishOnboarding() {
+function finishOnboarding({ restore = true } = {}) {
   document.getElementById('onboarding-lang').hidden = true;
   document.getElementById('tour').hidden = true;
   if (!onboardingActive) return;
   onboardingActive = false;
+  setTourInert(false);
+  if (restore) {
+    switchTab(tourReplay ? 'settings' : 'add');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    document.getElementById(tourReplay ? 'settings-tour-btn' : 'tab-add').focus();
+  }
   if (currentUser && profileData.onboardingDone !== true) {
     profileData = { ...profileData, onboardingDone: true };
     saveProfileFields({ onboardingDone: true });
@@ -1763,6 +1812,7 @@ function finishOnboarding() {
 
 function showTourStep() {
   const step = TOUR_STEPS[tourIndex];
+  if (activeTab !== step.tab) switchTab(step.tab);
   const isLast = tourIndex === TOUR_STEPS.length - 1;
   document.getElementById('tour-progress').textContent = t('tourProgress')
     .replace('{n}', tourIndex + 1).replace('{total}', TOUR_STEPS.length);
@@ -1775,9 +1825,9 @@ function showTourStep() {
   document.getElementById('tour-next').textContent = isLast ? t('tourDone') : t('tourNext');
 
   const target = tourTarget(step);
-  if (target) target.scrollIntoView({ block: 'center' });
+  if (target) target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   positionTour();
-  document.getElementById('tour-next').focus();
+  document.getElementById('tour-next').focus({ preventScroll: true });
 }
 
 function positionTour() {
@@ -1790,8 +1840,9 @@ function positionTour() {
   const vh = window.innerHeight;
   const tipW = tooltip.offsetWidth;
   const tipH = tooltip.offsetHeight;
+  const rect = target?.getBoundingClientRect();
 
-  if (!target) {
+  if (!rect || rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
     spotlight.classList.add('no-target');
     spotlight.removeAttribute('style');
     tooltip.style.left = `${(vw - tipW) / 2}px`;
@@ -1799,7 +1850,6 @@ function positionTour() {
     return;
   }
 
-  const rect = target.getBoundingClientRect();
   spotlight.classList.remove('no-target');
   spotlight.style.top = `${rect.top - TOUR_PAD}px`;
   spotlight.style.left = `${rect.left - TOUR_PAD}px`;
@@ -1843,7 +1893,21 @@ function setupOnboarding() {
   document.getElementById('tour-skip').addEventListener('click', finishOnboarding);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !document.getElementById('tour').hidden) finishOnboarding();
+    if (!onboardingActive) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finishOnboarding();
+    }
+    if (e.key === 'Tab') {
+      const selector = document.getElementById('tour').hidden
+        ? '#onboarding-lang button' : '.tour-actions button:not([hidden])';
+      const buttons = [...document.querySelectorAll(selector)];
+      const end = e.shiftKey ? buttons[0] : buttons.at(-1);
+      if (document.activeElement === end || !buttons.includes(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? buttons.at(-1) : buttons[0]).focus();
+      }
+    }
   });
   window.addEventListener('resize', positionTour);
   window.addEventListener('scroll', positionTour, { passive: true });
